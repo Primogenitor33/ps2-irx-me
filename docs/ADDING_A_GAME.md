@@ -21,7 +21,7 @@ as Ghidra with an R5900 extension, and PCSX2 with its debugger.
 | `load_module_hook` | The function all module loads pass through, path as first argument. Use the same as `load_module` if there is no better one | `load_module` usually only calls this one |
 | `trigger` | The first call of this starts the core. Normally the same as `load_module_hook` | It must run **after** the game resets the IOP, or the core is wiped again |
 | `code_loader`, `code_start`, `code_end` | Only if the game replaces part of its own code, for each level for example: the function that puts it in place, and where it goes | Compare the memory at two moments |
-| `iop_needed` | IOP memory the game itself needs once plugins are loaded | Let a plugin log `QueryTotalFreeMemSize()` from an `on_loaded` callback on, and take the largest difference plus a little |
+| `iop_needed` | IOP memory the game itself needs once plugins are loaded | Let a plugin log `QueryTotalFreeMemSize()` from an `on_loaded` callback on, and take the largest difference plus a little. Some drivers take whatever is free for a moment, which looks like need: then take memory away step by step until the game breaks |
 | `neutrino.savings` | Optional, for a game that leaves mods little IOP memory on a console | See [IOP memory](HARDWARE.md#iop-memory) |
 | `late_trigger` | Optional second loader, for when the first doesn't work | Something later in the boot |
 | `memory_start`, `memory_end` | Memory that will be ours: at least 127 KB, 1 MB is comfortable | See below |

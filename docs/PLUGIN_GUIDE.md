@@ -135,7 +135,7 @@ thousand times per frame.
 
 ## Plugins in main RAM
 
-A console has little IOP memory left once a game runs: about 30 KB in Ratchet & Clank from disc. Main RAM has much
+A console has little IOP memory left once a game runs: about 90 KB in Ratchet & Clank from disc. Main RAM has much
 more room, so if your plugin mainly changes what the game does, let it live there. It takes **no IOP memory at all**,
 its hooks cost next to nothing, and it needs no `IRXME_EE_SLOT`: the loader finds a place for it.
 
