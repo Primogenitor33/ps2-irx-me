@@ -61,4 +61,28 @@ static iop_device_ops_t ops = {
 	.chstat = always<-48> };
 static iop_device_t device = { "irxme", IOP_DT_FS, 1, "Settings for Neutrino", &ops };
 
-extern "C" int _start(int, char *[]) { return AddDrv(&device) ? MODULE_NO_RESIDENT_END : MODULE_RESIDENT_END; }
+// A restart of the I/O processor doesn't stop the USB controller. It goes on writing to where the last driver had its
+// memory, once every millisecond, and the next driver can hang because of that. So it is reset before.
+static void stop_usb()
+{
+	volatile u32 *ohci = reinterpret_cast<volatile u32 *>(0xBF801600);
+	ohci[5] = 0xFFFFFFFF;                                   // HcInterruptDisable
+	ohci[1] = 0;                                            // HcControl
+	ohci[2] = 1;                                            // HcCommandStatus: reset
+	for (int i = 0; i < 1000 && ohci[2] & 1; i++) *reinterpret_cast<volatile u32 *>(0xBFC00000);
+}
+// The restart calls the third function of a library that asks for it, first with 1, then with 0.
+static void restart(int phase) { if (!phase) stop_usb(); }
+static void nothing() {}
+static struct { u32 magic; void *next; u16 version, mode; char name[8]; void *functions[5]; } library = {
+	0x41C00000, nullptr, 0x0101, 0, { 'i', 'r', 'x', 'm', 'e', 'f', 'i', 'l' },
+	{ reinterpret_cast<void *>(nothing), reinterpret_cast<void *>(nothing), reinterpret_cast<void *>(restart), reinterpret_cast<void *>(nothing), nullptr } };
+
+extern "C" int _start(int argc, char *argv[])
+{
+	if (argc > 1 && !strcmp(argv[1], "stop")) { stop_usb(); return MODULE_NO_RESIDENT_END; }      // right before a restart
+	if (AddDrv(&device)) return MODULE_NO_RESIDENT_END;
+	auto *exports = reinterpret_cast<irx_export_table *>(&library);
+	if (!RegisterLibraryEntries(exports)) library.mode |= 2;      // call it at a restart
+	return MODULE_RESIDENT_END;
+}

@@ -69,12 +69,12 @@ static void on_connect(struct block_device *bd)
 	proxy = *bd;
 	proxy.read = p_read; proxy.write = p_write; proxy.flush = p_flush; proxy.stop = p_stop;
 	real = bd;
-	next_connect(&proxy);
+	if (!drive_name[0]) next_connect(&proxy);                // with drive= the game is on another one
 }
 static void on_disconnect(struct block_device *bd)
 {
 	if (bd != real) { next_disconnect(bd); return; }
-	next_disconnect(&proxy);
+	if (!drive_name[0]) next_disconnect(&proxy);             // this would block the game's drive for good
 	WaitSema(io_sema); real = 0; SignalSema(io_sema);
 }
 
@@ -522,10 +522,40 @@ static int copy_up(Ent *e, File *to)
 }
 
 /* ---- the "host" device --------------------------------------------------- */
+/* The system keeps its list of memory blocks in pages of 256 bytes, for 31 blocks each, and never gives one back. When the
+ * list grew while Neutrino's image took up the lower memory, that page stays in the middle of all that is free afterwards.
+ * Ratchet & Clank from the hard disk with mods on USB then couldn't get its sound memory and stopped, with 200 KB to spare.
+ * So such a page moves to the bottom, once the image is gone. Nothing happens if the list isn't exactly as expected. */
+static void tidy_block_list(void)
+{
+	auto usual = [](sysmem_alloc_table_t *t) {
+		for (int n = 0; t; t = t->m_next) {
+			if (++n > 16) return false;
+			for (int i = 0; i < 30; i++) if (t->m_blkarray[i].m_next != &t->m_blkarray[i + 1]) return false;
+			if (t->m_blkarray[30].m_next != (t->m_next ? t->m_next->m_blkarray : 0)) return false;
+		}
+		return true;
+	};
+	int st;
+	CpuSuspendIntr(&st);
+	sysmem_alloc_table_t *first = GetSysmemInternalData()->m_alloclist;
+	if (first && usual(first)) for (sysmem_alloc_table_t *t = first; t->m_next; t = t->m_next) {
+		sysmem_alloc_table_t *from = t->m_next, *to = (sysmem_alloc_table_t *)AllocSysMemory(0, sizeof(*from), 0);
+		if (!to) break;
+		if (to > from) { FreeSysMemory(to); continue; }      /* it lies low enough */
+		*to = *from;
+		for (int i = 0; i < 30; i++) to->m_blkarray[i].m_next = &to->m_blkarray[i + 1];
+		t->m_blkarray[30].m_next = to->m_blkarray;
+		t->m_next = to;
+		FreeSysMemory(from);
+	}
+	CpuResumeIntr(st);
+}
 static int fs_start(void)
 {
 	u32 clus, contig = 0, size = 0;
 	int n, i, st, found = 0;
+	tidy_block_list();
 	for (i = 0; !real && i < 500; i++) DelayThread(10000);     /* the drive needs a moment */
 	if (!real) { printf("[irxmefs] no drive\n"); return -1; }
 	if (mount()) found = find_root(&clus, &contig, &size);

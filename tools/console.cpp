@@ -26,6 +26,8 @@ void make_console(const fs::path &neutrino, const std::optional<std::string> &mo
 	for (auto d : { "config", "modules" }) copy_all(neutrino / d, n / d);
 	for (auto f : { "neutrino.elf", "version.txt", "README.md" }) if (fs::exists(neutrino / f)) fs::copy(neutrino / f, n);
 
+	make_small_drivers(n);
+
 	std::string games;
 	const Entry *any = nullptr;
 	for (auto &e : all_games) {
@@ -37,7 +39,7 @@ void make_console(const fs::path &neutrino, const std::optional<std::string> &mo
 		build = f.build;
 		copy_all(f.dist / "neutrino", n);
 		fs::copy(build_plugin(e, root() / "console/screen", f.build / "console"), n / "modules" / std::format("irxme-screen-{}.irx", g.id));
-		games += std::format("{}{{\"{}\",\"{}\",\"{}\"}}", games.empty() ? "" : ",", g.id, title(g), g.neutrino.elf);
+		games += std::format("{}{{\"{}\",\"{}\",\"{}\",\"{}\"}}", games.empty() ? "" : ",", g.id, title(g), g.neutrino.elf, small_drives(g));
 
 		// Without --mods, only what a mod manager doesn't write, so that nothing of it gets replaced.
 		fs::path own = w / "mods" / g.id, plugins = own / "irxme" / g.id;

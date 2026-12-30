@@ -34,6 +34,10 @@ Bytes wad_pack(std::span<const u8>);
 // ---- console.cpp
 void make_console(const fs::path &neutrino, const std::optional<std::string> &mods, const std::string &version, bool with_test);
 
+// ---- savings.cpp
+std::string small_drives(const irxme::Game &);
+void make_small_drivers(const fs::path &neutrino);
+
 // ---- patches.cpp
 std::string make_pnach(const irxme::Game &, const Elf &loader, u32 trigger, std::string_view title, std::string_view description);
 std::string make_neutrino(const irxme::Game &, const Elf &loader);

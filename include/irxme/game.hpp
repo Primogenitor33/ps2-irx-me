@@ -12,11 +12,20 @@ struct MemoryPatch {
 	const char *note;
 };
 
+// Ways to leave more IOP memory for mods on a real console, for a game that has little of
+// it. Each may cost something, so a game only lists what it needs and was tested with.
+// What they do is in tools/savings.cpp.
+enum Saving : unsigned int {
+	NO_SAVINGS = 0,
+	SMALL_USB = 1,                      // a USB driver for just a drive and a hub, 31 KB
+};
+
 struct Neutrino {                       // optional, for a real console
 	const char *elf;                    // "SLUS_123.45"
 	address hook;                       // the start-up code's "jal main"
 	unsigned int hook_code;             // that instruction
 	unsigned int trigger_code[2];       // first two instructions of Game::trigger
+	unsigned int savings;               // see Saving
 };
 
 // For a game that loads its IOP modules from memory and has no function that takes

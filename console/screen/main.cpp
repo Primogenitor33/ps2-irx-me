@@ -24,12 +24,21 @@ static int line, failed, seconds = 20;
 static u32 text_in_ee;
 static char a_file[64];                                 // one of the replaced files, to see if it is found
 static bool only_log;                                 // started with "log": show how loading the real mods went
-static char messages[1536];
+static char problems[768], messages[1536];              // whole lines
+static int missed_problems, missed_messages;            // had no room there
+static bool is_problem(const char *s)
+{
+	for (; *s; s++) if (!strncmp(s, "not loaded", 10) || !strncmp(s, "failed", 6) || !strncmp(s, "cannot", 6) || !strncmp(s, "can't", 5) || !strncmp(s, "warning", 7)) return true;
+	return false;
+}
 static void remember(const char *s)
 {
-	int used = strlen(messages);
 	if (!strncmp(s, "[irxme] ", 8)) s += 8;
-	if (used + strlen(s) < sizeof(messages)) strcpy(messages + used, s);
+	const bool bad = is_problem(s);
+	char *to = bad ? problems : messages;
+	const int used = strlen(to), room = bad ? sizeof(problems) : sizeof(messages);
+	if (used + (int)strlen(s) < room) strcpy(to + used, s);
+	else (bad ? missed_problems : missed_messages)++;
 }
 
 static void show(int column, int row, const char *s, u32 ink)
@@ -219,26 +228,57 @@ static void background(void *)
 }
 
 static void countdown();
+constexpr int WIDTH = 46, LAST = 18;                      // letters in a line, and the last line for messages
+static void show_message(const char *p, const char *e, u32 ink)
+{
+	char s[WIDTH + 1];
+	for (bool first = true; p < e && line <= LAST; first = false) {
+		int n = 0, room = first ? WIDTH : WIDTH - 2;
+		for (; n < room && p + n < e; n++) s[n] = p[n] >= 'a' && p[n] <= 'z' ? p[n] - 32 : p[n];
+		s[n] = 0;
+		show(first ? 0 : 2, line++, s, ink);
+		p += n;
+	}
+}
+static const char *end_of(const char *p) { while (*p && *p != '\n') p++; return p; }
+static void show_more(int n, const char *what, u32 ink)
+{
+	char s[WIDTH + 1];
+	sprintf(s, "AND %d MORE%s", n, what);
+	show(0, line++, s, ink);
+}
+// The problems come first. The mods that loaded get a line each if there is room, otherwise several share one.
 static void show_log()
 {
-	constexpr int WIDTH = 46;
-	char s[WIDTH + 1];
-	for (const char *p = messages; *p && line < 19; ) {
-		const char *e = p;
-		while (*e && *e != '\n') e++;
-		bool bad = false, first = true;
-		for (const char *q = p; q < e; q++) bad = bad || !strncmp(q, "not loaded", 10) || !strncmp(q, "failed", 6) || !strncmp(q, "cannot", 6) || !strncmp(q, "warning", 7);
-		while (p < e && line < 19) {
-			int n = 0, room = first ? WIDTH : WIDTH - 2;
-			for (; n < room && p + n < e; n++) s[n] = p[n] >= 'a' && p[n] <= 'z' ? p[n] - 32 : p[n];
-			s[n] = 0;
-			show(first ? 0 : 2, line++, s, bad ? RED : WHITE);
-			failed += bad;
-			p += n;
-			first = false;
-		}
-		p = *e ? e + 1 : e;
+	int good = missed_messages, more = missed_problems;
+	for (const char *p = messages, *e; *p; p = *e ? e + 1 : e) { e = end_of(p); good++; }
+	for (const char *p = problems, *e; *p; p = *e ? e + 1 : e) {
+		e = end_of(p);
+		failed++;
+		if (line + (e - p + WIDTH - 1) / WIDTH < LAST - (good ? 4 : 0)) show_message(p, e, RED); else more++;      // leaves some for the others
 	}
+	failed += missed_problems;
+	if (more) show_more(more, " PROBLEMS", RED);
+	const bool share = good > LAST + 1 - line;
+	char s[WIDTH + 1] = "";
+	int shown = 0, waiting = 0;                              // names in s
+	for (const char *p = messages, *e; *p; p = *e ? e + 1 : e) {
+		e = end_of(p);
+		if (!share) { show_message(p, e, WHITE); shown++; continue; }
+		const char *end = p;
+		while (end < e && *end != ':') end++;                // only the name
+		int n = end - p > WIDTH - 2 ? WIDTH - 2 : end - p, used = strlen(s);
+		if (used && used + 2 + n > WIDTH) {
+			if (line >= LAST) break;                         // the last one says how many are missing
+			show_message(s, s + used, WHITE);
+			shown += waiting; waiting = used = s[0] = 0;
+		}
+		if (used) { strcpy(s + used, ", "); used += 2; }
+		memcpy(s + used, p, n); s[used + n] = 0;
+		waiting++;
+	}
+	if (waiting && (line < LAST || (line == LAST && shown + waiting == good))) { show_message(s, s + strlen(s), WHITE); shown += waiting; }
+	if (shown < good && line <= LAST) show_more(good - shown, "", WHITE);
 	line++;
 	if (a_file[0]) {
 		char t[96];

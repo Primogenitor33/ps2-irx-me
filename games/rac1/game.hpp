@@ -39,6 +39,7 @@ inline constexpr irxme::Game game{
 		.hook         = 0x0012D8D8,             // "jal main"
 		.hook_code    = 0x0C04B676,
 		.trigger_code = { 0x27BDFF70, 0xFFB60070 },
+		.savings      = irxme::SMALL_USB,
 	},
 };
 static_assert(!irxme::problem(game));

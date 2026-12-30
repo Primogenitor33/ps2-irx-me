@@ -7,6 +7,10 @@
 - **Plugins can write files on a real console.** They go into one container, `overlay.vfs`, that is laid over the mods
   folder. The launcher makes it, `irxme vfs` opens it on a PC. No other file on the drive changes. See
   [Writing files](docs/HARDWARE.md#writing-files).
+- **More IOP memory for mods in games that have little.** A game can list smaller drivers for a console. The first is a USB
+  driver that leaves 31 KB more in Ratchet & Clank. See [IOP memory](docs/HARDWARE.md#iop-memory).
+- Fixed: Ratchet & Clank from the hard disk with mods on USB stopped at a black screen.
+- The mod log shows problems first, and has room for more than 16 mods.
 - **Mods from the PS2's internal hard disk** in its own format: APA partitions with PFS. The game can be installed
   there too. See [Real console](docs/HARDWARE.md#the-ps2s-own-hard-disk-apa).
 - **Plugins can live in main RAM and take no IOP memory.** Put everything in `ee/`, include `irxme_ram.hpp`, get a

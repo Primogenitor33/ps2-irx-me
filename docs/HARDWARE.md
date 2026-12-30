@@ -42,6 +42,8 @@ game = usb:/games/persona.iso
 mods = hdd:/other/p3fes
 # log, none, or test with the files of "irxme console --test":
 screen = none
+# only if a game with smaller drivers has trouble with your drive, see "IOP memory":
+memory = normal
 # an option for Neutrino:
 -gsm=fp2
 ```
@@ -128,6 +130,19 @@ something has been written.
 Tested in PCSX2 with emulated USB and hard drives, including the file the launcher makes. Not tested on a real console.
 
 PCSX2 doesn't need it: there `host:` writes ordinary files.
+
+## IOP memory
+
+The game's drivers, Neutrino and the mods share 2 MB. A game that has little left can list ways to save some, as `savings` in
+its `game.hpp`. What each one does is in [`tools/savings.cpp`](../tools/savings.cpp). There is one so far:
+
+| | Saves | Used by | How |
+|---|---|---|---|
+| `SMALL_USB` | 31 KB | Ratchet & Clank | A copy of Neutrino's USB driver with room for 6 devices and 32 requests at a time instead of 16 and 256 |
+
+`irxme console` makes the smaller driver and `bsd-usb-small.toml` next to Neutrino's own files, which stay as they are. The
+launcher uses it for games that list it. Without the launcher, use `-bsd=usb-small`. In PCSX2 it reads as fast as the normal
+one. Not tested on a real console.
 
 ## Limits
 

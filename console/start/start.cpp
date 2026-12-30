@@ -31,9 +31,15 @@
 
 static char self[256], file[300], text[8192];
 
+static u8 files_irx[] __attribute__((aligned(64))) = {
+#embed "files.irx"
+};
 /* The I/O processor as it is after switching on. What the file manager left there may be anything. */
 static void clean_start()
 {
+	int result;
+	sbv_patch_enable_lmb();
+	SifExecModuleBuffer(files_irx, sizeof(files_irx), 5, "stop", &result);      // the USB controller, see files/files.cpp
 	fioExit();
 	SifLoadFileExit();
 	SifExitIopHeap();
@@ -385,8 +391,8 @@ static const Choice mods_from[] = { { "usb", "USB" }, { "hdd", "Hard disk" }, { 
 static const Choice log_shown[] = { { "log", "Show for 5 seconds" }, { "none", "Off" } };
 
 struct Game {
-	const char *id, *title, *program;
-	char game[200] = "disc", mods[200] = "", screen[16] = "log";      // a name from above, or drive:/path
+	const char *id, *title, *program, *small;                         // small: " usb ", drives with a smaller driver for it (tools/savings.cpp)
+	char game[200] = "disc", mods[200] = "", screen[16] = "log", memory[16] = "";      // a name from above, or drive:/path
 	const char *options[16] = {};                                     // for Neutrino as they are
 	int count = 0;
 };
@@ -433,6 +439,7 @@ static void read_settings()
 			else if (g && !strcasecmp(line, "game")) { to = g->game; room = sizeof(g->game); }
 			else if (g && !strcasecmp(line, "mods")) { to = g->mods; room = sizeof(g->mods); }
 			else if (g && !strcasecmp(line, "screen")) { to = g->screen; room = sizeof(g->screen); }
+			else if (g && !strcasecmp(line, "memory")) { to = g->memory; room = sizeof(g->memory); }
 		}
 		if (!to) stop("I don't know this line in irxme.cfg:", line);
 		if (strlen(value) >= room || strpbrk(value, "\"\\")) stop("I can't use this in irxme.cfg:", value);
@@ -452,6 +459,7 @@ static const char *save_settings()
 		strcat(text, "]\r\ngame = "); strcat(text, g.game);
 		strcat(text, "\r\nmods = "); strcat(text, g.mods);
 		strcat(text, "\r\nscreen = "); strcat(text, g.screen); strcat(text, "\r\n");
+		if (g.memory[0]) { strcat(text, "memory = "); strcat(text, g.memory); strcat(text, "\r\n"); }
 		for (int i = 0; i < g.count; i++) { strcat(text, g.options[i]); strcat(text, "\r\n"); }
 	}
 	int n = strlen(text);
@@ -535,9 +543,6 @@ static Game &menu()
 }
 
 /* ---- start ------------------------------------------------------------------ */
-static u8 files_irx[] __attribute__((aligned(64))) = {
-#embed "files.irx"
-};
 /* Neutrino's folder becomes the device irxme:, with our text as one more settings file. See files/files.cpp. */
 static void give_to_neutrino(const char *folder, const char *settings)
 {
@@ -631,6 +636,16 @@ int main(int argc, char **argv)
 	strcpy(name ? name + 1 : strchr(folder, ':') ? strchr(folder, ':') + 1 : folder, "neutrino/");
 	if (!file_has(folder, "neutrino.elf", "", "")) stop("Neutrino is missing next to me:", folder);
 
+	/* Neutrino's name for a drive. Some games get a driver that takes less IOP memory, unless the settings say "memory = normal". */
+	auto driver = [&](const char *drive) {
+		static char listed[16], small[16];
+		strcpy(listed, " "); strncat(listed, drive, 8); strcat(listed, " ");
+		for (char *c = listed; *c; c++) *c |= 0x20;
+		if (!strstr(g.small, listed) || !strcasecmp(g.memory, "normal")) return drive;
+		strcpy(small, ""); strncat(small, listed + 1, strlen(listed) - 2); strcat(small, "-small");
+		return file_has(folder, "config/bsd-", small, ".toml") ? static_cast<const char *>(small) : drive;
+	};
+
 	/* The game */
 	const bool disc = !strcasecmp(g.game, "disc"), mods = strcasecmp(g.mods, "none");
 	const char *game_drive = "", *where = "disc";
@@ -654,7 +669,7 @@ int main(int argc, char **argv)
 			option(g, "-dvd=", game_drive, ":");
 			option(g, g.options[--g.count], p);
 		}
-		option(g, "-bsd=", game_drive);
+		option(g, "-bsd=", driver(game_drive));
 	}
 	stop_controllers();
 
@@ -675,7 +690,7 @@ int main(int argc, char **argv)
 			if (strcasecmp(mods_drive, "ata") && strcasecmp(mods_drive, "usb")) stop("If the game is on another drive, mods have to be on USB or hard disk.", g.title);
 			if (!file_has(folder, "modules/irxmefs.irx", "", "", "drive=")) stop("neutrino/modules/irxmefs.irx is too old for game and mods on two drives.", "Update PS2-IRX-ME in your mod manager.");
 			if (!strcasecmp(mods_drive, "ata")) strcat(toml, ", \"dev9-hide\"");
-			strcat(toml, ", \"bsd-"); strcat(toml, mods_drive); strcat(toml, "\"");
+			strcat(toml, ", \"bsd-"); strcat(toml, driver(mods_drive)); strcat(toml, "\"");
 		}
 		strcat(toml, "]\n[[module]]\nfile = \"irxmefs.irx\"\nload_order = 11\nargs = [\"root="); strcat(toml, *root == '/' ? "" : "/"); strcat(toml, root); strcat(toml, "\"");
 		if (other) { strcat(toml, ", \"drive="); strcat(toml, mods_drive); strcat(toml, "\""); }
@@ -685,7 +700,7 @@ int main(int argc, char **argv)
 			if (log) strcat(toml, ", \"log\"");
 			strcat(toml, "]\nenv = [\"EE\"]\n");
 		}
-		if (disc) option(g, "-bsd=", mods_drive);
+		if (disc) option(g, "-bsd=", driver(mods_drive));
 		option(g, "-cfg=irxme-start");
 		start = "irxme:/";
 	} else if (disc) stop("A disc without mods doesn't need me.", "Start it from the PS2 menu.");
