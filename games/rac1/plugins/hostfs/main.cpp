@@ -12,16 +12,43 @@
 #include <hostfs.hpp>
 #include <rac1/rac1.hpp>
 extern "C" {
+#include <sysmem.h>
+#include <intrman.h>
 #include <thsemap.h>
 }
 using namespace irxme;
 
 constexpr u32 SECTOR = 2048, FAR = 0x10000000;       // position = FAR + number << 20 + sector
-constexpr int MAX = 128, CHUNK = 16384;
+constexpr int MAX = 255;
 struct File { u32 sector, size; };
-static File files[MAX];
+static u32 files;                                    // File[MAX] in main RAM, there is little IOP memory in this game
 static int count, opened = -1, fd = -1, lock;
-static u8 buffer[CHUNK] __attribute__((aligned(64)));
+// This game leaves mods little IOP memory, so only 4 KB are taken for good. While entries are changed they hold these
+// two. When the game reads, files go through here in pieces, and small pieces are slow over USB: with 16 KB it's twice as
+// fast as with 4. So more_room() takes a larger buffer from what is left when all other mods have theirs.
+alignas(64) static u8 small[4096];
+static u32 (&pairs)[128] = reinterpret_cast<u32 (&)[128]>(small);
+static File (&list)[MAX] = reinterpret_cast<File (&)[MAX]>(small[sizeof(pairs)]);
+static_assert(sizeof(pairs) + sizeof(list) <= sizeof(small));
+static u8 *buffer = small;
+static u32 room = sizeof(small);
+static void more_room()
+{
+	constexpr int KEEP = 8192;                              // for what is only needed later, like writing files
+	const int left = (int)QueryTotalFreeMemSize() - (int)game.iop_reserve() - KEEP;
+	int st;
+	for (int size = 16384; size > (int)sizeof(small); size /= 2) {
+		if (left < size) continue;
+		CpuSuspendIntr(&st);
+		void *p = AllocSysMemory(0, size, nullptr);
+		CpuResumeIntr(st);
+		if (!p) continue;
+		buffer = static_cast<u8 *>(p);
+		room = size;
+		break;
+	}
+	printf("[HostFs] reads %d KB at a time\n", (int)room / 1024);
+}
 
 static hostfs::Path path_of(u32 sector)
 {
@@ -37,30 +64,33 @@ static bool redirect(u32 ee, u32 position, u32 size, bool bytes)
 {
 	if (!position || !size || position >= FAR) return false;
 	int n = 0;
-	while (n < count && files[n].sector != position) n++;
+	while (n < count && list[n].sector != position) n++;
 	if (n == count) {
 		char name[16];
 		if (count == MAX) return false;
 		sprintf(name, "sector %x", (int)position);
 		hostfs::Path p = path_of(position);
 		if (!p.exists(name)) return false;
+		u32 first = 0;
 		int f = open(p.c_str(), O_RDONLY);
 		int length = lseek(f, 0, SEEK_END);
 		lseek(f, 0, SEEK_SET);
-		if (length >= 4 && ::read(f, buffer, 4) == 4 && !memcmp(buffer, "VAGp", 4)) {
+		if (length >= 4 && ::read(f, &first, 4) == 4 && !memcmp(&first, "VAGp", 4)) {
 			printf("[HostFs] %s: speech and music can't be replaced yet\n", p.c_str());
 			length = 0;
 		}
 		close(f);
 		if (length <= 0) return false;
-		files[count++] = { position, (u32)length };
+		list[count] = { position, (u32)length };
+		if (irxme::write(files + count * sizeof(File), &list[count], sizeof(File)) < 0) return false;
+		count++;
 	}
-	u32 now[2] = { FAR | (u32)n << 20, bytes ? files[n].size : (files[n].size + SECTOR - 1) / SECTOR };
+	u32 now[2] = { FAR | (u32)n << 20, bytes ? list[n].size : (list[n].size + SECTOR - 1) / SECTOR };
 	return irxme::write(ee, now, sizeof(now)) == 0;
 }
 static void redirect_all(u32 table, u32 from, u32 to, bool bytes)
 {
-	static u32 pairs[128];
+	if (irxme::read(list, files, sizeof(list)) < 0) return;
 	for (u32 at = from; at < to; at += sizeof(pairs)) {
 		u32 length = to - at < sizeof(pairs) ? to - at : sizeof(pairs);
 		if (irxme::read(pairs, table + at, length) < 0) return;
@@ -92,15 +122,16 @@ static bool answer(u32 sector, u32 sectors, u32 to)
 	u32 n = sector >> 20 & 0xFF, at = (sector & 0xFFFFF) * SECTOR, left = sectors * SECTOR;
 	if (sector < FAR || n >= (u32)count) return false;
 	WaitSema(lock);
+	const u32 position = get<u32>(files + n * sizeof(File));
 	if (opened != (int)n) {
 		if (fd >= 0) close(fd);
-		fd = open(path_of(files[n].sector).c_str(), O_RDONLY);
+		fd = open(path_of(position).c_str(), O_RDONLY);
 		opened = fd >= 0 ? (int)n : -1;
 	}
-	if (hostfs::verbose > 1) printf("[HostFs] %x.bin: %d sectors from %d\n", (int)files[n].sector, (int)sectors, (int)(at / SECTOR));
+	if (hostfs::verbose > 1) printf("[HostFs] %x.bin: %d sectors from %d\n", (int)position, (int)sectors, (int)(at / SECTOR));
 	if (fd >= 0) lseek(fd, at, SEEK_SET);
 	while (left) {
-		int want = left < CHUNK ? left : CHUNK, got = fd >= 0 ? ::read(fd, buffer, want) : 0;
+		int want = left < room ? left : room, got = fd >= 0 ? ::read(fd, buffer, want) : 0;
 		if (got < 0) got = 0;
 		if (got < want) memset(buffer + got, 0, want - got);   // behind the end of the file
 		left -= want;
@@ -133,10 +164,11 @@ IRXME_PLUGIN("rac1_hostfs", 1, 0)
 	iop_sema_t s{};
 	s.initial = s.max = 1;
 	hostfs::arguments(argc, argv);
-	if ((lock = CreateSema(&s)) < 0) return MODULE_NO_RESIDENT_END;
+	if (!(files = alloc(sizeof(list))) || (lock = CreateSema(&s)) < 0) return MODULE_NO_RESIDENT_END;
 	if (hook(rac1::sceCdRead, before_read) < 0 || hook(rac1::snd_StreamSafeCdRead, before_safe_read) < 0
 	    || hook(rac1::read_contents, nullptr, contents_read) < 0 || hook(rac1::read_level_contents, nullptr, level_read) < 0)
 		printf("[HostFs] some hooks failed, replacements may be incomplete\n");
+	on_loaded(more_room);
 	redirect_contents();                                   // it was read just before the first module
 	return MODULE_RESIDENT_END;
 }

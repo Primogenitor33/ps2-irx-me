@@ -140,6 +140,10 @@ its `game.hpp`. What each one does is in [`tools/savings.cpp`](../tools/savings.
 |---|---|---|---|
 | `SMALL_USB` | 31 KB | Ratchet & Clank | A copy of Neutrino's USB driver with room for 6 devices and 32 requests at a time instead of 16 and 256 |
 
+The HostFS of Ratchet & Clank keeps its list of files in main RAM and only 4 KB of buffer for good. When all mods are loaded,
+it takes up to 16 KB of what is left, because small pieces make reading over USB slow. Other mods should do the same with
+memory they can do without: ask for it in [`on_loaded()`](API.md#after-loading), when every mod has got what it needs.
+
 `irxme console` makes the smaller driver and `bsd-usb-small.toml` next to Neutrino's own files, which stay as they are. The
 launcher uses it for games that list it. Without the launcher, use `-bsd=usb-small`. In PCSX2 it reads as fast as the normal
 one. Not tested on a real console.
