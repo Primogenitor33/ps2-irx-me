@@ -142,6 +142,9 @@ int on_code_change(void (*cb)(u32 result)) asm("irxme_on_code_change");
 // Works even if the drive with plugins.txt can't be read, when
 // something else than the core loads the module.
 int on_loaded(void (*cb)()) asm("irxme_on_loaded");
+// Bytes of IOP memory that nobody needs, neither the game nor plugins still to be loaded. In on_loaded()
+// a plugin can take a part of it for something it could do without, such as a larger buffer. May be negative.
+int spare_iop_memory() asm("irxme_spare_iop_memory");
 // The core's own messages about loading plugins, for showing them on a console, which has no
 // log. Runs in the thread that loads them, so only copy the text. For modules Neutrino loads.
 void on_message(void (*cb)(const char *text)) asm("irxme_on_message");

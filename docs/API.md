@@ -143,6 +143,9 @@ edits. Always called as `install(ee::payload)`, with `ee.hpp` from the build.
 - **IOP memory:** the core refuses a plugin that would take what the game's own drivers need, says so in the log, and
   goes on with the next one. It only knows the size of the module. Memory and threads you create later count too, so keep
   them small.
+- `int spare_iop_memory()` tells how much nobody needs, neither the game nor plugins that still wait. In
+  [`on_loaded()`](#after-loading) a plugin can take a part of it for something it could do without, such as a larger buffer.
+- In a game with [`late_load`](HARDWARE.md#iop-memory), a plugin that doesn't fit is loaded after the game's drivers.
 - The log says how much is left after all plugins are loaded, and when hooked calls had to run without callbacks.
 
 ## Errors

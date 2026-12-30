@@ -35,7 +35,7 @@ static u32 room = sizeof(small);
 static void more_room()
 {
 	constexpr int KEEP = 8192;                              // for what is only needed later, like writing files
-	const int left = (int)QueryTotalFreeMemSize() - (int)game.iop_reserve() - KEEP;
+	const int left = spare_iop_memory() - KEEP;
 	int st;
 	for (int size = 16384; size > (int)sizeof(small); size /= 2) {
 		if (left < size) continue;

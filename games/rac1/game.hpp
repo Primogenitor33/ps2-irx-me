@@ -33,8 +33,12 @@ inline constexpr irxme::Game game{
 	.memory_end   = 0x00100000,
 	.patches = {},
 	// The sound driver's 240 KB in one piece are what decides: with 1413 KB they just fit, with less the game stops. It
-	// also takes the largest free piece for a moment when it loads sounds, but does with less. Tested up to the first level.
+	// also takes the largest free piece for a moment when it loads sounds, but does with less. Tested on every planet.
 	.iop_needed = 1432 * 1024,
+	// Once it has them, 256 KB are free. With 104 KB left the largest planet still loads (11, its sounds need a piece of
+	// 34 KB for good and one to load them through), so 112 have to stay.
+	.late_load       = 0x0012D240,              // language and picture settings, called once while the game starts
+	.iop_needed_late = 1380 * 1024,
 
 	.neutrino = {
 		.elf          = "SCUS_971.99",

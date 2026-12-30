@@ -27,6 +27,8 @@ inline constexpr irxme::Game game{
 		{ 0x00470010, 0x00DD0000, 0x00D70000, "heap size" },
 	},
 	.iop_needed = 512 * 1024,
+	.late_load = 0x00312000,
+	.iop_needed_late = 384 * 1024,
 	.neutrino = {},
 };
 static_assert(!irxme::problem(game));

@@ -581,6 +581,7 @@ void build_tests(const Entry &e)
 	build_plugin(e, root() / "test/testplug", b);
 	build_plugin(e, root() / "test/anyplug", b);
 	build_plugin(e, root() / "test/bigplug", b);
+	build_plugin(e, root() / "test/lateplug", b);
 	build_plugin(e, root() / "test/ramplug", b);
 	if (fs::path t = root() / "console/screen"; e.real() && fs::exists(t)) build_plugin(e, t, b / "console");   // only to see that it still compiles
 	for (auto &other : all_games)                             // a plugin that must be refused

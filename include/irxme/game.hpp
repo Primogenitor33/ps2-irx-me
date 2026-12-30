@@ -59,6 +59,12 @@ struct Game {
 	// Bytes of IOP memory the game's own drivers and sound need after ours. The core
 	// refuses plugins that would take it away. 0: not measured, a guess is used.
 	unsigned int iop_needed;
+	// Optional. Some games need one large piece of IOP memory for a driver and leave room again once it
+	// has it. late_load is a function that runs soon after the drivers are in place, once and before anything
+	// else happens. A plugin that doesn't fit before them is then loaded there, if this much stays free,
+	// counted from the same moment as iop_needed.
+	address late_load;
+	unsigned int iop_needed_late;
 	Neutrino neutrino;
 
 	constexpr unsigned int iop_reserve() const { return iop_needed ? iop_needed : 0x100000; }
@@ -127,6 +133,8 @@ constexpr const char *problem(const Game &g)
 	if (g.memory_end < g.memory_start + Game::LOADER_SIZE + Game::AGENT_SIZE + Game::MIN_HEAP) return "memory: at least 0x20300 bytes are needed";
 	if (g.low() && (g.memory_end > 0x00100000 || g.loader() < Game::NEUTRINO_END)) return "memory: below 0x100000 it has to end near 0x100000";
 	if (g.iop_needed > 0x1C0000) return "iop_needed: more than there is";
+	if (g.late_load && !code(g.late_load)) return "late_load: not a code address";
+	if (g.late_load && (!g.iop_needed_late || g.iop_needed_late >= g.iop_needed)) return "iop_needed_late: has to be less than iop_needed";
 	for (const auto &p : g.patches)
 		if (p.at && !code(p.at)) return "patches: bad address";
 	if (g.has_neutrino()) {

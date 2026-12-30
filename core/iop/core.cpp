@@ -589,28 +589,78 @@ static int right_game(const char *file, char *other, int max)
 	close(fd);
 	return r;
 }
-// The game's drivers load after us, and without them it can freeze. True if there is
-// enough memory for this plugin and for them. Says why if not.
-static bool enough_memory(const char *file, const char *name)
+// The game's drivers load after us, and without them it can freeze. In some games there is room again once they are in
+// place (Game::late_load), so what doesn't fit now waits for that.
+static char waiting[256];                                    // name, number of bytes of arguments, arguments; an empty name at the end
+static int waiting_used, waiting_need;
+static int spare(bool late) { return (int)QueryTotalFreeMemSize() - (int)(late ? game.iop_needed_late : game.iop_reserve()) - waiting_need; }
+int irxme::spare_iop_memory()
+{
+	const int now = spare(false) + waiting_need;
+	return game.late_load && spare(true) < now ? spare(true) : now;
+}
+static int memory_for(const char *file)
 {
 	struct { u8 magic[28]; u32 programs; u8 rest[10]; u16 size, count; } elf;
 	struct { u32 type, offset, address, physical, in_file, in_memory, flags, align; } part;
-	int fd = open(file, O_RDONLY), needed = 0;
-	if (fd < 0) return true;             /* LoadStartModule will complain */
+	int fd = open(file, O_RDONLY), needed = 2048;
+	if (fd < 0) return 0;                /* LoadStartModule will complain */
 	if (::read(fd, &elf, sizeof(elf)) == sizeof(elf))
 		for (int i = 0; i < elf.count; i++) {
 			lseek(fd, elf.programs + i * elf.size, SEEK_SET);
 			if (::read(fd, &part, sizeof(part)) == sizeof(part) && part.type == 1) needed += part.in_memory;
 		}
 	close(fd);
-	const int left = (int)QueryTotalFreeMemSize() - (int)game.iop_reserve();
-	if (needed + 2048 <= left) return true;
-	say("[irxme] %s: not loaded, it needs %d KB and only %d KB of IOP memory are left for mods\n", name, (needed + 3071) / 1024, left > 0 ? left / 1024 : 0);
+	return needed;
+}
+static void load_irx(const char *name, char *arguments, int length)
+{
+	int res = 0;
+	strcpy(path, ROOT);
+	strcat(path, name);
+	const int r = LoadStartModule(path, length, length ? arguments : 0, &res);
+	if (r < 0) say("[irxme] %s: load failed (%d)\n", name, r);
+	else say("[irxme] %s: %s\n", name, (res & 3) == MODULE_NO_RESIDENT_END ? "done, unloaded" : "loaded");
+}
+static void call_loaded()
+{
+	for (int i = 0; i < loaded.size(); i++) if (auto cb = *loaded.at(i)) { *loaded.at(i) = nullptr; cb(); }
+}
+static void drivers_in_place(Context &)
+{
+	if (!waiting_used) return;
+	waiting_used = waiting_need = 0;
+	for (char *p = waiting; *p; ) {
+		char *arguments = p + strlen(p) + 2;
+		const int length = static_cast<u8>(arguments[-1]);
+		load_irx(p, arguments, length);
+		p = arguments + length;
+	}
+	call_loaded();
+}
+// True if it can be loaded now. Otherwise says what happens to it.
+static bool enough_memory(const char *name, const char *arguments, int length)
+{
+	const int needed = memory_for(path), left = irxme::spare_iop_memory(), size = strlen(name) + 2 + length;
+	if (needed <= left) return true;
+	if (game.late_load && needed <= spare(true) && length < 256 && waiting_used + size < (int)sizeof(waiting)
+	    && (waiting_used || irxme::hook(game.late_load, drivers_in_place) >= 0)) {
+		char *p = waiting + waiting_used;
+		strcpy(p, name);
+		p[strlen(name) + 1] = length;
+		memcpy(p + strlen(name) + 2, arguments, length);
+		waiting_used += size;
+		waiting_need += needed;
+		say("[irxme] %s: loads after the game's drivers, when there is room\n", name);
+		return false;
+	}
+	const int most = game.late_load && spare(true) > left ? spare(true) : left;
+	say("[irxme] %s: not loaded, it needs %d KB and only %d KB of IOP memory are left for mods\n", name, (needed + 1023) / 1024, most > 0 ? most / 1024 : 0);
 	return false;
 }
 static void load_plugins(void *arg)
 {
-	int fd, n = 0, r, res;
+	int fd, n = 0, r;
 	char *p, *e, *a, other[32];
 		/* On a console the core is in place long before the game gets to the
 	 * loader. A plugin that made a request now would block the module
@@ -648,19 +698,15 @@ static void load_plugins(void *arg)
 			say("[irxme] %s: not loaded, it was built for %s and this is " IRXME_GAME_ID "\n", p, other);
 			continue;
 		}
-		if (!enough_memory(path, p)) continue;
-		res = 0;
-		r = LoadStartModule(path, n, n ? a : 0, &res);
-		if (r < 0) say("[irxme] %s: load failed (%d)\n", p, r);
-		else say("[irxme] %s: %s\n", p, (res & 3) == MODULE_NO_RESIDENT_END ? "done, unloaded" : "loaded");
+		if (enough_memory(p, a, n)) load_irx(p, a, n);
 	}
-	for (int i = 0; i < loaded.size(); i++) if (auto cb = *loaded.at(i)) cb();
+	call_loaded();
 	n = (int)QueryTotalFreeMemSize() - (int)game.iop_reserve();
 	if (n < 0) say("[irxme] warning: mods took %d KB of IOP memory that the game may need\n", -n / 1024 + 1);
 	else {
 		u32 used = 0;
 		for (int i = 0; i < n_blocks; i++) used += blocks[i].size;
-		say("[irxme] left for more mods: %d KB of main RAM, %d KB of IOP memory\n", (int)(game.heap_end() - game.heap() - used) / 1024, n / 1024);
+		say("[irxme] left for more mods: %d KB of main RAM, %d KB of IOP memory\n", (int)(game.heap_end() - game.heap() - used) / 1024, (game.late_load ? spare(true) : n) / 1024);
 	}
 	mbox.boot_done = 1;
 	ExitDeleteThread();

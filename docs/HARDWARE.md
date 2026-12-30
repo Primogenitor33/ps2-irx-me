@@ -148,6 +148,13 @@ memory they can do without: ask for it in [`on_loaded()`](API.md#after-loading),
 launcher uses it for games that list it. Without the launcher, use `-bsd=usb-small`. In PCSX2 it reads as fast as the normal
 one. Not tested on a real console.
 
+A game can also have room again once its drivers have what they need. Ratchet & Clank does: its sound driver wants 240 KB in one
+piece, and whatever keeps that free can be used afterwards. A plugin that doesn't fit at first then waits, and loads right
+after the drivers, before the first picture. The log says so. Nothing has to be set for it, but the order in `plugins.txt`
+decides who waits, so put plugins that replace files or change the game's start first. A plugin whose file is large itself
+may not find two pieces of memory at that point, one for the file and one for the module: then it isn't loaded, and only the
+log tells. For a game, this is `late_load` and `iop_needed_late` in its `game.hpp`.
+
 ## Limits
 
 - Plugins can only write if the mods folder has an [`overlay.vfs`](#writing-files).

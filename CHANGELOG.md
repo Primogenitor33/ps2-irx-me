@@ -11,6 +11,8 @@
   driver that leaves 31 KB more in Ratchet & Clank. See [IOP memory](docs/HARDWARE.md#iop-memory).
 - HostFS for Ratchet & Clank leaves other mods 13 KB more IOP memory, and can replace 255 files instead of 128.
 - Mods for Ratchet & Clank may use 40 KB more IOP memory. The game needs less than was kept free for it.
+- **Mods that don't fit before the game's drivers can load after them**, in games that have room again then. In Ratchet &
+  Clank that is another 50 KB.
 - Fixed: Ratchet & Clank from the hard disk with mods on USB stopped at a black screen.
 - The mod log shows problems first, and has room for more than 16 mods.
 - **Mods from the PS2's internal hard disk** in its own format: APA partitions with PFS. The game can be installed

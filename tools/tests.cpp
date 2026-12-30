@@ -40,7 +40,7 @@ fs::path Tests::host(std::string_view plugins, const std::vector<std::string> &f
 	fs::path d = temporary_folder();
 	fs::copy(dist / "next_to_game", d, fs::copy_options::recursive);
 	fs::copy(build / "test/ramplug.ram", d / folder);
-	for (auto p : { "testplug", "anyplug", "bigplug" }) fs::copy(build / "test" / (std::string(p) + ".irx"), d / folder);
+	for (auto p : { "testplug", "anyplug", "bigplug", "lateplug" }) fs::copy(build / "test" / (std::string(p) + ".irx"), d / folder);
 	fs::copy(build / "test/wrong/template.irx", d / folder / "wrong.irx");
 	save(d / folder / "plugins.txt", plugins);
 	for (auto &f : files) save(d / f, std::string_view("x"));
@@ -104,6 +104,17 @@ static void general_tests(Tests &t)
 	d = t.host("anyplug.irx\n");
 	m = simulate(t.host("bigplug.irx\nanyplug.irx\n"));
 	t.expect("plugin that takes the game's IOP memory is refused, the next one loads", contains(m.log, "bigplug.irx: not loaded, it needs") && !contains(m.log, "[big]") && contains(m.log, "[any]"), m.log);
+	if (g.late_load == 0x00312000) {                      // the scenario calls it
+		m = simulate(t.host("lateplug.irx one two\nanyplug.irx\nlateplug.irx\n"), "late");
+		const auto one = normal(m.calls);
+		std::size_t at = 0;
+		bool order = true;
+		for (std::string_view s : { "lateplug.irx: loads after", "[any] works", "lateplug.irx: not loaded, it needs", "[late] starts with 3: one two", "lateplug.irx: loaded", "[late] on_loaded" })
+			order = order && (at = m.log.find(s, at)) != m.log.npos;
+		t.expect("plugin that doesn't fit is loaded after the game's drivers, a second one is refused", order && m.log.find("[late] starts") == m.log.rfind("[late] starts"), m.log);
+		m = simulate(t.host("anyplug.irx\n"), "late");
+		t.expect("the game does the same without it", normal(m.calls) == one && contains(m.log, "[any] works"), text(m.calls) + text(one));
+	}
 	auto other = std::ranges::find_if(all_games, [&](auto &e) { return &e.game != &g && fs::exists(folders(e).build / "irxme.irx"); });
 	if (other != all_games.end()) {
 		fs::copy_file(folders(*other).build / "irxme.irx", d / t.folder / "irxme.irx", fs::copy_options::overwrite_existing);
