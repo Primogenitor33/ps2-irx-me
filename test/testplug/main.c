@@ -69,6 +69,9 @@ int _start(int argc, char *argv[])
 	T(irxme_free(p) == 0 && irxme_free(p) < 0 && irxme_alloc(112) == p);
 	r = irxme_alloc(IRXME_EE_HEAP_END - IRXME_EE_HEAP); T(r == 0);
 	T(irxme_reserve(IRXME_EE_HEAP - 16, 16) < 0 && irxme_reserve(IRXME_EE_HEAP_END - 16, 32) < 0);
+	T(irxme_reserve(EE_BASE, ee_payload_size) == 0);
+	T(irxme_patch_code(EE_BASE, ee_payload, ee_payload_size) == 0);
+	T(irxme_call(EE_frames, 7, 0, 0, 0) == 0x600D);
 	T(irxme_hook(0x310000, sum_pre, sum_post, 0) >= 0);
 	T(irxme_hook(0x311000, f_pre, 0, 0) >= 0);
 	T(irxme_hook(0x312000, nest_pre, 0, 0) >= 0);
@@ -78,8 +81,6 @@ int _start(int argc, char *argv[])
 	T(irxme_hook(0x330100, skip, 0, 0) >= 0);
 	ids[0] = irxme_hook(0x330300, ch1, 0, &chain1);
 	ids[1] = irxme_hook(0x330300, ch1, 0, &chain2);
-	T(irxme_reserve(EE_BASE, ee_payload_size) == 0);
-	T(irxme_patch_code(EE_BASE, ee_payload, ee_payload_size) == 0);
 	T(irxme_hook_native(0x330200, EE_native, EE_orig_slot) >= 0);
 	T(irxme_on_frame(frame, 0) == 0);
 	t.attr = TH_C; t.option = 0; t.thread = late; t.stacksize = 0x1000; t.priority = 50;

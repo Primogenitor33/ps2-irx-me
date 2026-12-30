@@ -59,13 +59,15 @@ EEP     := mips64r5900el-ps2-elf-
 # (n32) numbers mixed int/float arguments differently and would call game
 # functions with their arguments in the wrong registers.
 EE_FLAGS := -mabi=eabi -mlong32 -march=r5900 -O2 -G0 -mno-abicalls -fno-pic -ffreestanding \
-	-fno-builtin -fno-tree-loop-distribute-patterns -Wall -I$(IRXME)/include -I$(GEN) -I$(GAME_DIR)/include -DEE_BASE=$(EE_BASE)
+	-fno-builtin -fno-tree-loop-distribute-patterns -Wall -fno-shrink-wrap -I$(IRXME)/include -I$(GEN) -I$(GAME_DIR)/include -DEE_BASE=$(EE_BASE)
 EE_O    := $(addprefix $(OUT)/obj/ee_,$(addsuffix .o,$(basename $(EE_SRC))))
 
-$(EE_O): $(GEN)/irxme_game.h
+$(EE_O): $(GEN)/irxme_game.h $(IRXME)/tools/align_stack.py
 $(OUT)/obj/ee_%.o: %.c
 	@mkdir -p $(OUT)/obj
-	$(EEP)gcc $(EE_FLAGS) -c $< -o $@
+	$(EEP)gcc $(EE_FLAGS) -S $< -o $(@:.o=.raw.s)
+	python3 $(IRXME)/tools/align_stack.py $(@:.o=.raw.s) $(@:.o=.s)
+	$(EEP)gcc $(EE_FLAGS) -c $(@:.o=.s) -o $@
 $(OUT)/obj/ee_%.o: %.S
 	@mkdir -p $(OUT)/obj
 	$(EEP)gcc $(EE_FLAGS) -c $< -o $@

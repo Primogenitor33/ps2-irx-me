@@ -203,10 +203,14 @@ irxme_hook_native(P3F_cvFsOpen, EE_my_open, EE_orig_open_slot);
 u32 n = irxme_read32(EE_count);
 ```
 
-Two rules:
+Three rules:
 
 - **Reach game functions only through `IRXME_FN` and `IRXME_ORIG`**, never through a plain
   function pointer. They align the stack the way the game expects.
+- **Build with `mk/plugin.mk`.** The PS2 needs `$sp` to be a multiple of 16 at all times, or a
+  thread switch damages `$gp`. The compiler doesn't guarantee that, so the build corrects its
+  output (`tools/align_stack.py`). `alloca` and variable-length arrays can't be corrected and stop
+  the build. In assembly you have to take care of it yourself: only move `$sp` by multiples of 16.
 - **Keep the compiler flags from `mk/plugin.mk`.** The game uses the EABI calling
   convention. The compiler's default would pass mixed int and float arguments in the
   wrong registers.
