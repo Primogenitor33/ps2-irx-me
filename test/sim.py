@@ -21,15 +21,16 @@ class Fault(Exception): pass
 class Ctx:
     def __init__(s,pc=0,sp=0,prio=64,tid=0):
         s.r=[0]*32; s.h=[0]*32; s.f=[0]*32; s.pc=pc; s.npc=pc+4
-        s.lo=s.hi=s.lo1=s.hi1=0; s.fcr=0; s.r[29]=sp
+        s.lo=s.hi=s.lo1=s.hi1=0; s.fcr=0; s.cc=False; s.r[29]=sp
         s.prio=prio; s.tid=tid; s.state='ready'; s.wait=None; s.wake=0; s.entry=pc; s.frames=[]
         s.order=0
 
 class Cpu:
+    unaligned=set()
     loose=False  # the original patch stores 8 bytes unaligned; PCSX2 allows it
     def __init__(s,ee,mem,name):
         s.ee=ee; s.mem=mem; s.name=name; s.ic={}; s.status=0x70010011|0x10 if ee else 0
-        s.bus=None; s.count=0; s.hle=None
+        s.bus=None; s.count=0; s.hle=None; s.unaligned=set()
     def addr(s,a,n):
         a&=M32
         if a%n and not s.loose: raise Fault(f'{s.name}: unaligned {n}-byte access at {a:08x}')
@@ -69,6 +70,7 @@ class Cpu:
         return int.from_bytes(s.mem[a:a+4],'little')
     def step(s,c):
         pc=c.pc; w=s.fetch(pc); s.count+=8
+        if s.ee and c.r[29]&15: s.unaligned.add(pc)   # a thread switch here would damage $gp
         r=c.r; op=w>>26; rs=(w>>21)&31; rt=(w>>16)&31; rd=(w>>11)&31; sa=(w>>6)&31; fn=w&63
         nn=c.npc+4; c.pc=c.npc
         X=sx if s.ee else (lambda x:x&M32)
@@ -155,7 +157,22 @@ class Cpu:
             elif rs==0: W(rt,sx(c.f[rd]))
             elif rs==4: c.f[rd]=r[rt]&M32
             elif rs==16 and fn==6: c.f[sa]=c.f[rd]
+            elif rs==16 and fn in(0,1,2,3,5,7,0x32,0x34,0x36):
+                F=lambda x:struct.unpack('<f',struct.pack('<I',x))[0]; I=lambda x:struct.unpack('<I',struct.pack('<f',x))[0]
+                a,b=F(c.f[rd]),F(c.f[rt])   # PS2 floats are not quite IEEE; good enough for plain numbers
+                if fn<4: c.f[sa]=I([a+b,a-b,a*b,a/b if b else 0][fn])
+                elif fn==5: c.f[sa]=c.f[rd]&0x7fffffff
+                elif fn==7: c.f[sa]=c.f[rd]^0x80000000
+                else: c.cc=[a==b,a<b,a<=b][(fn-0x32)//2]
+            elif rs==16 and fn==0x24: c.f[sa]=int(struct.unpack('<f',struct.pack('<I',c.f[rd]))[0])&M32
+            elif rs==20 and fn==0x20: c.f[sa]=struct.unpack('<I',struct.pack('<f',float(s32(c.f[rd]))))[0]
+            elif rs==8 and rt<4:
+                if bool(rt&1)==c.cc: nn=(pc+4+im*4)&M32
+                elif rt&2: likely=True
             else: raise Fault(f'EE: cop1 {w:08x} at {pc:08x}')
+        elif s.ee and op==28 and fn in(0,1):
+            p=(s32(r[rs])*s32(r[rt])) if fn==0 else (r[rs]&M32)*(r[rt]&M32)
+            p+=(c.hi&M32)<<32|c.lo&M32; c.lo=X(p); c.hi=X(p>>32); W(rd,c.lo)
         elif s.ee and op==28 and fn in(16,17,18,19):
             if fn==16: W(rd,c.hi1)
             elif fn==17: c.hi1=r[rs]
@@ -536,6 +553,7 @@ def generic(t):
     want=dict(sum9=385,sum9again=145,pickf=0x41000000,nested=40,mid=101,skip=0x1234,kept=1,native=0x7777,thread=1,frames=1)
     ok('SDK self-test: memory, alloc, call, hooks, threads, frames',all(ck.get(k)==x for k,x in want.items()) and 'FAIL' not in log and 'late:' in log,(ck,log))
     print('     '+' | '.join(l for l in log.splitlines() if 'checks' in l))
+    ok('stack always 16-byte aligned, also in plugins\' C code',not m.ee.unaligned,[hex(x) for x in sorted(m.ee.unaligned)][:12])
     ok('native hook reached original with changed argument',any(c[0]=='tb' and c[1]==43 for c in m.calls))
     ok('nested callback saw inner function',any(c[0]=='inner' and c[1]=='in-nested' for c in m.calls))
     import random

@@ -89,6 +89,8 @@ int _start(int argc, char *argv[])
 
 ## Things to check
 
+- **Stack frames must be multiples of 16**: `addiu $sp, $sp, -8` or `-24` can freeze the game at
+  random, in a pnach as well.
 - **`patch=1` lines are rewritten every frame, a plugin applies them once.** That is the
   same thing for code and constant data. If the game itself changes the value, use
   `irxme_on_frame` or hook the code that writes it.
