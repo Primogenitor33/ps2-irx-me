@@ -1,0 +1,15 @@
+build/
+dist/
+release/
+obj/
+*.irx
+*.elf
+__pycache__/
+# never commit game data
+*.iso
+*.chd
+*.bin
+*.BIN
+*.CVM
+*.BF
+SLUS_*

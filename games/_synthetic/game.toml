@@ -1,0 +1,30 @@
+# Not a real game. It exists to prove that nothing in the shared code depends on
+# one game's addresses, so everything here differs from the real ones.
+id     = "_synthetic"
+name   = "Synthetic test game"
+serial = "TEST-00001"
+crc    = "0BADF00D"
+
+[functions]
+entry       = 0x00412340
+entry_code  = [0x3C101234, 0x36105678]   # lui s0, 0x1234; ori s0, s0, 0x5678
+load_module = 0x00455670                 # no separate internal function
+
+[loader]
+trigger = 0x00455670
+
+[memory]
+start = 0x01230040
+end   = 0x01290000
+
+[[memory.patch]]
+address = 0x00470000
+old     = 0x01230000
+new     = 0x01290000
+note    = "heap start"
+
+[[memory.patch]]
+address = 0x00470010
+old     = 0x00DD0000
+new     = 0x00D70000
+note    = "heap size"

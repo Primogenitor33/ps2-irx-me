@@ -1,0 +1,32 @@
+# Persona 3 FES, US release. Check it against your own disc with
+#   python3 tools/game.py games/p3fes/game.toml --elf SLUS_216.21
+id     = "p3fes"                  # must equal the folder name; also the folder players see
+name   = "Shin Megami Tensei: Persona 3 FES (U)"
+serial = "SLUS-21621"
+crc    = "94A82AAA"               # as PCSX2 shows it
+
+[functions]
+entry            = 0x00193980     # main(): runs once, before any module is loaded
+entry_code       = [0x27BDFFF0, 0xFFBF0000]   # its first two instructions
+load_module      = 0x0050C4E8     # sceSifLoadModule(path, arglen, args)
+load_module_hook = 0x0050C2C0     # _sceSifLoadModule, internal: every load passes through it
+
+[loader]
+trigger      = 0x0050C2C0         # the first call of this function starts the core
+late_trigger = 0x00547668         # optional: CRI file system start-up
+
+[neutrino]                        # optional: for a real console
+elf          = "SLUS_216.21"
+hook         = 0x00100208         # the start-up code's "jal main", after it flushed the caches
+hook_code    = 0x0C064E60         # that instruction
+trigger_code = [0x27BDFF80, 0xFFB40050]   # the trigger's first two instructions
+
+[memory]
+start = 0x009ACD00                # everything from here to end is ours
+end   = 0x00AACC80
+
+[[memory.patch]]                  # one block per word that has to change
+address = 0x0077F494
+old     = 0x009ACC80
+new     = 0x00AACC80
+note    = "move the heap start up by 1 MiB"

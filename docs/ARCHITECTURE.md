@@ -1,0 +1,71 @@
+# How it works
+
+```
+pnach      main() ─► loader ─► first module load ─► host:irxme/<id>/irxme.irx
+IOP        irxme.irx  uploads the EE agent, exports library "irxme", loads plugins.txt
+EE         agent       memory access, calls, hooks, on behalf of the IOP
+IOP        plugins     your code
+```
+
+## Per game, and not
+
+`games/<id>/game.toml` holds everything the shared code needs to know about a game.
+`tools/game.py` turns it into `irxme_game.h` and `game.mk`; the loader, core and plugins are
+compiled against those. The core contains EE code linked at a fixed address, so **there is one
+core per game**. Nothing outside `games/` may contain a game address; `games/_synthetic` exists to
+catch that.
+
+Mixing up games would write into the wrong memory, so three things prevent it: each game has a
+folder of its own, the loader tells the core which game it is and the core refuses a mismatch,
+and plugins carry a tag that the core checks before loading them.
+
+## Loader
+
+The pnach diverts the game's entry function, normally `main()`. The stub saves the first two
+instructions of the *trigger*, normally the game's internal module loader, and puts a jump there.
+When the game loads its first module, the stub restores them, loads `irxme.irx`, runs the
+agent it uploaded, and lets the game continue. By then the game has already reset the IOP, so the
+modules survive.
+
+If anything fails, the game runs unmodified.
+
+## Memory
+
+The pnach makes the game leave a range alone, usually by raising the start of its heap:
+
+| Offset | |
+|---|---|
+| `0` | Loader, 768 bytes |
+| `0x300` | Agent, hook slots, its stack: 140 KB |
+| `0x23300` | Plugins (`irxme_alloc`, `irxme_reserve`), up to the end |
+
+In Persona 3 FES the range is `009ACD00`-`00AACC80`, as in the original HostFS pnach.
+
+## Mailbox
+
+The two processors talk through a structure in IOP RAM (`include/irxme_shared.h`), which the EE
+can reach directly in kernel mode. The game's SIF RPC and command channels are not used.
+Channel 0 belongs to the agent thread, channels 1 to 4 to hooks.
+
+- **Hook**: the EE copies the registers into a channel, posts an event, and serves requests
+  until the IOP reports that the callback is done. This is why calls made in a callback run
+  on the game's thread.
+- **Outside a hook**: requests wait for the agent thread, which wakes up every vertical blank.
+- **IOP side**: one thread polls the mailbox every 200 µs and wakes a worker per channel.
+
+**Writes from the EE to IOP RAM can get lost.** PCSX2 drops them while the IOP has its cache
+isolated, which happens during every module load. The agent reads each write back and repeats
+it. Keep that in mind when you change `iop_wr` or `iop_copy`.
+
+## Hooks
+
+A hook replaces two instructions with a jump to a generated stub. The stub takes one of 16
+slots, saves the complete register set there and continues on the slot's own stack. The
+original runs on the game's stack at the caller's depth, because some game threads have very
+little to spare.
+
+## When the link breaks
+
+If the EE waits 10 s without any request, it declares the link dead: hooks pass straight
+through, and the core prints the state of every channel. The same happens if the mailbox
+disappears because the IOP was reset.
