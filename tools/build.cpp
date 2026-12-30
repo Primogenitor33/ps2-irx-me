@@ -450,6 +450,7 @@ void build_tests(const Entry &e)
 	}
 	build_plugin(e, root() / "test/testplug", b);
 	build_plugin(e, root() / "test/anyplug", b);
+	if (fs::path t = root() / "hwtest" / e.game.id; fs::exists(t)) build_plugin(e, t, b / "hwtest");   // only to see that it still compiles
 	for (auto &other : all_games)                             // a plugin that must be refused
 		if (&other != &e) { build_plugin(other, root() / "plugins/template", b / "wrong"); break; }
 }

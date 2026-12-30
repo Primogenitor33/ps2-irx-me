@@ -71,15 +71,9 @@ To use another folder than `/mods/p3fes`, change `root=` in `config/irxme-p3fes.
 - The core is loaded by Neutrino after each IOP reset, and waits for the game to reach the loader
   before it loads plugins.
 
-## The test kit
+## Test it
 
-```bash
-./irxme kit p3fes --neutrino FOLDER [--mods FOLDER]
-```
-
-packs Neutrino, the drivers, a self-test and programs that start everything from uLaunchELF into one
-zip. `FOLDER` is an unpacked Neutrino release with its `LICENSE` file added. The self-test
-(`games/p3fes/plugins/hwtest`) shows its results on the TV. [Instructions](HARDWARE_TEST.md)
+[`hwtest`](../hwtest) makes a ready-to-copy kit with a self-test that shows its results on the TV.
 
 ## Testing in PCSX2
 

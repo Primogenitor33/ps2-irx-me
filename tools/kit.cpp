@@ -15,7 +15,7 @@ static std::string replace(std::string s, std::string_view a, std::string_view b
 }
 static std::string readme()                             // the text block of the document
 {
-	std::string s = load_text(root() / "docs/HARDWARE_TEST.md");
+	std::string s = load_text(root() / "hwtest/INSTRUCTIONS.md");
 	s = s.substr(s.find("```text\n") + 8);
 	return std::regex_replace(s.substr(0, s.rfind("```")), std::regex("\n"), "\r\n");
 }
@@ -23,9 +23,10 @@ void make_kit(const Entry &e, const fs::path &neutrino, const std::optional<std:
 {
 	const irxme::Game &g = e.game;
 	auto [build, dist] = folders(e);
-	fs::path test = build / "plugins/hwtest.irx", next = dist / "next_to_game/irxme" / g.id;
-	if (!g.has_neutrino() || !fs::exists(test)) fail("{} has no Neutrino description or no hwtest plugin", g.id);
+	fs::path source = root() / "hwtest" / g.id, test = build / "hwtest" / (std::string(g.id) + ".irx"), next = dist / "next_to_game/irxme" / g.id;
+	if (!g.has_neutrino() || !fs::exists(source)) fail("{} has no Neutrino description or no folder hwtest/{}", g.id, g.id);
 	if (!fs::exists(neutrino / "neutrino.elf") || !fs::exists(neutrino / "config/system.toml")) fail("{} is not an unpacked Neutrino release", neutrino.string());
+	build_plugin(e, source, build / "hwtest");
 	fs::path w = temporary_folder(), app = w / "drive/irxme-test", n = app / "neutrino", data = w / "drive/mods/irxme-test", own = w / "drive/mods" / g.id;
 
 	for (auto d : { "config", "modules" }) copy_all(neutrino / d, n / d);
@@ -41,7 +42,7 @@ void make_kit(const Entry &e, const fs::path &neutrino, const std::optional<std:
 	fs::create_directories(app);
 	run({ "mips64r5900el-ps2-elf-g++", "-std=c++23", "-O2", "-G0", "-D_EE", "-fno-exceptions", "-fno-rtti", "-I" + (fs::path(getenv("PS2SDK")) / "ee/include").string(),
 	      "-I" + (fs::path(getenv("PS2SDK")) / "common/include").string(), "-T" + (fs::path(getenv("PS2SDK")) / "ee/startup/linkfile").string(),
-	      "-L" + (fs::path(getenv("PS2SDK")) / "ee/lib").string(), "-Wl,-zmax-page-size=128", "-s", (root() / "hw/start/start.cpp").string(),
+	      "-L" + (fs::path(getenv("PS2SDK")) / "ee/lib").string(), "-Wl,-zmax-page-size=128", "-s", (root() / "hwtest/start/start.cpp").string(),
 	      "-o", (build / "start.elf").string(), "-lelf-loader", "-lpatches", "-ldebug" });
 	struct Step { const char *name, *what, *options; };
 	const Step steps[] = {

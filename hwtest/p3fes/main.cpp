@@ -4,7 +4,6 @@
 // happened into the game's own "Checking memory card" message.
 #include <irxme.hpp>
 #include <ee.hpp>
-#include <p3fes/p3fes.hpp>
 extern "C" {
 #include <ioman.h>
 #include <sysclib.h>
@@ -14,8 +13,9 @@ extern "C" {
 using namespace irxme;
 
 static const char version[] = {
-#embed "../../../../VERSION"
+#embed "../../VERSION"
 	, 0 };
+constexpr u32 memory_card_text = 0x006B3860;          // "Checking memory card (8MB)", 32 bytes, then 32 for the second line
 constexpr u32 GREEN = 0x40FF40, RED = 0x4040FF, WHITE = 0xE0E0E0, YELLOW = 0x40E0FF, BLUE = 0x501808;
 constexpr int LARGE = 1024 * 1024, BLOCK = 16384;
 static u8 buffer[BLOCK] __attribute__((aligned(64)));
@@ -120,7 +120,7 @@ static void module(Context &) { modules = modules + 1; }
 static void background(void *)
 {
 	static char one[40], two[40];
-	bool ours = read_string(one, p3f::memory_card_text, sizeof(one)) > 0 && !strcmp(one, "Checking memory card (8MB)");
+	bool ours = read_string(one, memory_card_text, sizeof(one)) > 0 && !strcmp(one, "Checking memory card (8MB)");
 	int fd = open("host:test/large.bin", O_RDONLY);
 	for (int i = 0; i < 160; i++) {                                    // about 40 seconds
 		if (fd >= 0) {
@@ -131,8 +131,8 @@ static void background(void *)
 		if (ours) {
 			sprintf(one, "IRXME: %d modules, %d frames", modules, frames);
 			sprintf(two, fd >= 0 ? "%d reads, %d errors" : "drive not readable", reads, bad);
-			irxme::write(p3f::memory_card_text, one, 32);
-			irxme::write(p3f::memory_card_text + 32, two, 32);
+			irxme::write(memory_card_text, one, 32);
+			irxme::write(memory_card_text + 32, two, 32);
 		}
 		DelayThread(240000);
 	}
