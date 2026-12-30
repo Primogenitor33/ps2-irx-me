@@ -15,7 +15,7 @@ IRXME_PLUGIN("ee_payload", 1, 0)
 		printf("[ee_payload] memory range taken, choose another IRXME_EE_SLOT\n");
 		return MODULE_NO_RESIDENT_END;
 	}
-	if (hook_native(game.load_module_hook, ee::my_load, ee::original_load_slot) >= 0)
+	if (hook_native(game.any_module_load(), ee::my_load, ee::original_load_slot) >= 0)
 		on_frame(report);
 	return MODULE_RESIDENT_END;
 }

@@ -9,6 +9,7 @@ code without squeezing it into gaps in the original executable.
 | Supported game | |
 |---|---|
 | [Persona 3 FES](games/p3fes) (US, SLUS-21621) | Everything, including file replacement |
+| [Ratchet & Clank](games/rac1) (US, SCUS-97199) | Everything, file replacement without speech and music |
 
 Each game needs a short description with its addresses. [Add a game](docs/ADDING_A_GAME.md)
 explains how.
@@ -53,9 +54,8 @@ Everything is C++23: the loader, the SDK, the plugins, the build tool and the te
 
 ## Status
 
-Tested on PCSX2 2.6.3 with Persona 3 FES; details are in [its folder](games/p3fes#tested).
-No second real game has been done yet, so support for more games is designed in and tested
-in a simulator only. Support for a real console through Neutrino is experimental and has only run in PCSX2.
+Tested on PCSX2 2.6.3 with [Persona 3 FES](games/p3fes#tested) and [Ratchet & Clank](games/rac1#tested); details
+are in their folders. Support for a real console through Neutrino is experimental and has only run in PCSX2.
 Not tested: other PCSX2 versions, a real console.
 
 ## Credits

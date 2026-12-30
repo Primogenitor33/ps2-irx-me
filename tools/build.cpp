@@ -422,8 +422,11 @@ void build_game(const Entry &e)
 static std::string stand_in_sections(const Entry &e)
 {
 	const Game &g = e.game;
-	std::map<u32, std::string> s{ { g.entry, "at_entry" }, { g.load_module_hook, "at_load_module" }, { 0x310000, "t0" }, { 0x311000, "t1" }, { 0x312000, "t2" }, { 0x320000, "t3" }, { 0x321000, "t4" } };
-	if (g.load_module != g.load_module_hook) s[g.load_module] = "at_public_load_module";
+	std::map<u32, std::string> s{ { g.entry, "at_entry" }, { g.any_module_load(), "at_load_module" }, { 0x310000, "t0" }, { 0x311000, "t1" }, { 0x312000, "t2" }, { 0x320000, "t3" }, { 0x321000, "t4" } };
+	if (g.code_loader) s[g.code_loader] = "t5";
+	s[0x314000] = "t6";
+	if (!g.load_module) { s[g.load_file.init] = "at_load_file_init"; s[g.load_file.call_rpc] = "at_call_rpc"; }
+	else if (g.load_module != g.load_module_hook) s[g.load_module] = "at_public_load_module";
 	extern const std::vector<StandIn> common_stand_ins;
 	for (auto *v : { &common_stand_ins, &e.stand_ins }) for (auto &x : *v) s[x.address] = std::string("at_") + x.name;
 	std::string out;
@@ -458,6 +461,7 @@ void build_tests(const Entry &e)
 // them the game's CRC, so that PCSX2 applies the shipped pnach.
 void build_stand_in(const Entry &e)
 {
+	if (!e.game.load_module) fail("{} loads its modules from memory, the stand-in programs can't imitate that yet", e.game.id);
 	fs::path b = folders(e).build / "pcsx2";
 	Words libraries{ EE + "g++", "-std=c++23", "-march=r5900", "-O2", "-G0", "-D_EE", "-DPCSX2", "-w", "-fno-exceptions", "-fno-rtti",
 		"-I" + (sdk() / "ee/include").string(), "-I" + (sdk() / "common/include").string() };

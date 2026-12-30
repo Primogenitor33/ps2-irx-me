@@ -9,6 +9,7 @@ constexpr unsigned int PROTOCOL = 1;
 constexpr int HOOK_CHANNELS = 4;                  // simultaneous IOP callbacks
 constexpr int CHANNELS = 1 + HOOK_CHANNELS;       // channel 0 = agent
 constexpr int MAX_HOOKS = 64;
+constexpr int MAX_PATTERN = 32;
 
 enum HookFlag : unsigned int {
 	HOOK_PRE = 1,                                 // callback before the original function
@@ -27,6 +28,8 @@ enum Op : unsigned int {
 	OP_HOOK,                                      // a0=id a1=addr a2=flags a3=native fn a4=slot for original
 	OP_UNHOOK,                                    // a0=id
 	OP_FILL,                                      // a0=ee a1=byte a2=len
+	OP_FIND,                                      // a0=from a1=to a2=iop {word, mask}[] a3=count -> r0=ee or 0
+	OP_FORGET,                                    // a0=from a1=to: replaced area -> r0,r1: bit per hook whose place holds other code now
 };
 
 // Every API call returns these as negative ints.

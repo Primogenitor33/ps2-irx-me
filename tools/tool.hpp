@@ -27,6 +27,10 @@ void build_tests(const Entry &);                   // stand-in programs and test
 void build_stand_in(const Entry &);                // the same as programs for PCSX2
 std::string align_stack(const std::string &assembly, const std::string &file);
 
+// ---- wad.cpp
+Bytes wad_unpack(std::span<const u8>);
+Bytes wad_pack(std::span<const u8>);
+
 // ---- kit.cpp
 void make_kit(const Entry &, const fs::path &neutrino, const std::optional<std::string> &mods, const std::string &version);
 

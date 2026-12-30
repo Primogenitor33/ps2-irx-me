@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Second game: Ratchet & Clank** (US), with file replacement by disc position.
+- Games that load their modules from memory instead of by path.
+- Games that replace their own code: `on_code_change()` and `find()`.
+- Plugin memory below `00100000`, which needs no patch to the game.
+- `irxme disc entries`, `entry`, `unwad` and `wad` for Ratchet & Clank's disc.
 - `irxme kit` packs everything for a test on a real console, with a self-test that shows its results
   on the TV.
 - **Fixed: playing from the original disc with Neutrino wrote to address 0**, which a real console may

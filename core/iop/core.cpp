@@ -220,6 +220,39 @@ int irxme::on_frame(void (*cb)(void *), void *user)
 	return r;
 }
 
+/* ---- code that comes and goes ------------------------------------------ */
+u32 irxme::find(u32 from, u32 to, const Pattern *pattern, int count)
+{
+	Channel *c = begin();
+	u32 at;
+	c->a[0] = from; c->a[1] = to; c->a[2] = physical(pattern); c->a[3] = count;
+	at = submit(c, OP_FIND) ? 0 : c->r[0];
+	end(c);
+	return at;
+}
+static void (*changed[8])(u32);
+static void after_code_change(Context &x)
+{
+	Channel *c = begin();
+	u32 gone[2] = { 0, 0 };
+	c->a[0] = game.code_start; c->a[1] = game.code_end;
+	if (!submit(c, OP_FORGET)) { gone[0] = c->r[0]; gone[1] = c->r[1]; }
+	end(c);
+	for (int id = 0; id < MAX_HOOKS; id++) if (gone[id >> 5] >> (id & 31) & 1) hooks[id].used = 0;
+	for (auto cb : changed) if (cb) cb(x.r[V0]);
+}
+int irxme::on_code_change(void (*cb)(u32))
+{
+	int i, r;
+	if constexpr (game.code_loader == 0) return ERR_ARG;
+	for (i = 0; i < 8 && changed[i]; i++) ;
+	if (i == 8) return ERR_FULL;
+	if (i == 0 && (r = hook(game.code_loader, nullptr, after_code_change)) < 0) return r;
+	changed[i] = cb;
+	cb(0);
+	return 0;
+}
+
 static void (*loaded[4])();
 int irxme::on_loaded(void (*cb)())
 {

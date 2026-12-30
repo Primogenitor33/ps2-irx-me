@@ -25,10 +25,10 @@ Machine Tests::machine(const fs::path &host, std::string_view scenario, const fs
 {
 	Machine m(host);
 	m.verbose = verbose;
-	m.names[0] = "load_module";
+	m.names[0] = "load_module"; m.names[6] = "load_file_init"; m.names[7] = "call_rpc";
 	for (auto *v : { &common_stand_ins, &entry.stand_ins }) for (auto &s : *v) m.names[s.id] = s.name;
 	m.string_functions = string_functions;
-	m.internal_loader = game.load_module != game.load_module_hook;
+	m.internal_loader = game.load_module && game.load_module != game.load_module_hook;
 	m.reference = m.ee.loose = is_reference;
 	m.load_elf(build / "test" / (std::string(scenario) + ".elf"));
 	for (auto &p : game.patches) if (p.at) m.ee.set_word(p.at, p.before);
@@ -87,13 +87,13 @@ static void general_tests(Tests &t)
 	t.expect("memory patches applied", std::ranges::all_of(g.patches, [&](auto &p) { return !p.at || m.ee.word(p.at) == p.after; }));
 	auto want = P;
 	for (auto &c : want) if (c.name == "load_module" && c.args[0].starts_with("cdrom0") && contains(c.args[0], "SOUND")) c.args[0] = "host:IRX/SOUND.IRX";
-	t.expect("module replacement", N == want && N != P, text(N));
+	if (g.load_module_hook) t.expect("module replacement", N == want && N != P, text(N));
 	t.expect("callee-saved registers kept (128 bit)", std::ranges::count(m.calls, GameCall{ "check", { "kept", "1" } }) == 1);
 
 	m = simulate(t.host("hostfs.irx root=mods/x\n", files));
 	want = P;
 	for (auto &c : want) if (contains(c.args[0], "MISSING")) c.args[0] = "host:mods/x/IRX/MISSING.IRX";
-	t.expect("root= looks in another folder", normal(m.calls) == want, text(m.calls));
+	if (g.load_module_hook) t.expect("root= looks in another folder", normal(m.calls) == want, text(m.calls));
 	m = simulate(t.host("nope.irx\nanyplug.irx\n"));
 	t.expect("missing plugin: skipped, the next one loads", normal(m.calls) == P && contains(m.log, "load failed") && contains(m.log, "[any] works"), m.log);
 	m = simulate(t.host("wrong.irx\nanyplug.irx\n"));
@@ -117,6 +117,10 @@ static void general_tests(Tests &t)
 	for (auto &c : m.calls) if (c.name == "check") checks[c.args[0]] = c.args[1];
 	const std::map<std::string, std::string> expected{ { "sum9", "385" }, { "sum9again", "145" }, { "pickf", std::to_string(0x41000000) }, { "nested", "40" }, { "mid", "101" }, { "changed", "0" },
 		{ "skip", std::to_string(0x1234) }, { "kept", "1" }, { "native", std::to_string(0x7777) }, { "thread", "1" }, { "frames", "1" } };
+	if (g.code_loader) {
+		const std::map<std::string, std::string> code{ { "code0", "1090" }, { "swap", "1" }, { "code1", "1091" }, { "code2", "1092" }, { "changes", "4" } };
+		t.expect("hooks follow code that the game replaces", std::ranges::all_of(code, [&](auto &e) { return checks.contains(e.first) && checks.at(e.first) == e.second; }), m.log + text(m.calls));
+	}
 	bool all = std::ranges::all_of(expected, [&](auto &e) { return checks.contains(e.first) && checks.at(e.first) == e.second; });
 	t.expect("SDK self-test: memory, alloc, call, hooks, threads, frames", all && !contains(m.log, "FAIL") && contains(m.log, "late:"), m.log + text(m.calls));
 	std::smatch s;
@@ -162,6 +166,18 @@ bool run_tests(const Entry &e, const std::optional<fs::path> &reference, bool ve
 // Descriptions that would build something broken must be refused.
 bool test_descriptions()
 {
+	// The WAD packer: anything has to come back as it was
+	bool packed = true;
+	std::mt19937 random(1);
+	for (int n : { 0, 1, 3, 4, 17, 18, 19, 273, 274, 8190, 20000, 70000 })
+		for (int spread : { 1, 4, 256 }) {
+			Bytes b(n);
+			for (int i = 0; i < n; i++) b[i] = i % 700 > 350 && i > 900 ? b[i - 900] : static_cast<u8>(random() % spread);
+			packed = packed && wad_unpack(wad_pack(b)) == b;
+		}
+	say("{} WAD packing and unpacking", packed ? "PASS" : "FAIL");
+	if (!packed) return false;
+
 	const irxme::Game good = all_games.front().game;
 	bool ok = !irxme::problem(good);
 	auto refuse = [&](std::string_view what, auto change) {
@@ -176,6 +192,7 @@ bool test_descriptions()
 	refuse("window too small", [](auto &g) { g.memory_end = 0x009D1000; });
 	refuse("window outside RAM", [](auto &g) { g.memory_end = 0x02100000; });
 	refuse("bad id", [](auto &g) { g.id = "P3 FES"; });
+	refuse("code_start without an end", [](auto &g) { g.code_loader = 0x00200000; g.code_start = 0x00300000; g.code_end = 0; });
 	refuse("missing load_module", [](auto &g) { g.load_module = 0; });
 	refuse("trigger on the entry", [](auto &g) { g.trigger = g.entry + 4; });
 	refuse("Neutrino hook that isn't a jal", [](auto &g) { g.neutrino.hook_code = 0x27BDFFF0; });

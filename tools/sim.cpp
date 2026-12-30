@@ -523,23 +523,32 @@ bool Machine::game_function(Thread &c, int id, const u64 *a, u64 &result)
 	u32 v[8];
 	for (int i = 0; i < 8; i++) v[i] = static_cast<u32>(a[i]);
 	auto number = [](u32 x) { return std::to_string(x); };
-	if (name == "load_module") {
+	if (name == "load_file_init") { rpc_ready = true; return true; }
+	if (name == "load_module" || name == "call_rpc") {
+		const bool rpc = name == "call_rpc";       // LOADFILE's function 0
+		const u32 answer = v[5];
+		if (rpc) {
+			if (!rpc_ready || v[1] || v[4] != 512 || v[3] % 64) fail("bad request to LOADFILE");
+			u32 packet = v[3];
+			v[0] = packet + 8; v[1] = ee.word(packet + 4); v[2] = packet + 260; v[4] = 0;
+		}
 		if (internal_loader && !reference) {       // the original patch loses these two arguments
 			ee.put(v[3], u32{0});
 			if (v[4]) fail("bad load mode");
 		}
 		std::string path = ee.string(v[0]), args = v[1] ? std::string(reinterpret_cast<const char *>(&ee.memory.at(v[2])), v[1]) : "";
-		calls.push_back({ name, { path, args.c_str() } });
+		calls.push_back({ "load_module", { path, args.c_str() } });
 		if (!path.starts_with("host:irxme")) { result = 77; return true; }
 		Thread &t = iop_thread(0, 0x1000, 8);
 		c.state = Thread::Remote;
 		ready(t);
 		t.pc = t.npc = RETURN;
-		int e = start_module(t, path, args, [&c, &t](int module, u32) { c.r[2] = static_cast<u64>(module); c.state = Thread::Ready; t.state = Thread::Dead; });
+		int e = start_module(t, path, args, [this, &c, &t, rpc, answer](int module, u32) { if (rpc) ee.put(answer, static_cast<u32>(module)); c.r[2] = rpc ? 0 : static_cast<u64>(module); c.state = Thread::Ready; t.state = Thread::Dead; });
 		if (!e) return false;
 		c.state = Thread::Ready;
 		t.state = Thread::Dead;
-		result = static_cast<u64>(s64{e});
+		if (rpc) ee.put(answer, static_cast<u32>(e));
+		result = rpc ? 0 : static_cast<u64>(s64{e});
 		return true;
 	}
 	if (name == "printf") { print("EE:" + format(ee, ee.string(v[0]), { v + 1, v + 8 })); return true; }

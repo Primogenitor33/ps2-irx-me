@@ -271,6 +271,36 @@ static int do_unhook(u32 id)
 	return 0;
 }
 
+/* The code in [from, to) was replaced. Give up the hooks there, also where the new
+ * code is shorter and left an old one standing, and any other that is gone. */
+static void do_forget(u32 from, u32 to, u32 *gone)
+{
+	u32 id, k, kept;
+	gone[0] = gone[1] = 0;
+	for (id = 0; id < MAX_HOOKS; id++) {
+		if (!descs[id].live) continue;
+		for (k = kept = 0; k < MAX_HOOKS; k++)       /* hooks can be stacked: any of them at this address will do */
+			if (descs[k].live && descs[k].addr == descs[id].addr &&
+			    *(volatile u32 *)descs[k].addr == ((descs[k].flags & HOOK_NATIVE) ? descs[k].stub[0] : jump_to(ptr(descs[k].stub)))) kept = 1;
+		if (descs[id].addr >= from && descs[id].addr < to) kept = 0;
+		if (!kept) gone[id >> 5] |= 1u << (id & 31);
+	}
+	for (id = 0; id < MAX_HOOKS; id++)
+		if (gone[id >> 5] >> (id & 31) & 1) { descs[id].live = 0; descs[id].flags &= ~(HOOK_PRE | HOOK_POST); }
+}
+static u32 do_find(u32 from, u32 to, u32 list, u32 count)
+{
+	static u32 p[2 * MAX_PATTERN];
+	u32 i;
+	if (!count || count > MAX_PATTERN || (from & 3) || to <= from || !ee_ok(from, to - from)) return 0;
+	iop_copy(list, (u32)p, count * 8, 0);
+	for (; from + count * 4 <= to; from += 4) {
+		for (i = 0; i < count && !((((volatile u32 *)from)[i] ^ p[2 * i]) & p[2 * i + 1]); i++) ;
+		if (i == count) return from;
+	}
+	return 0;
+}
+
 static void do_request(int c, u32 stack)
 {
 	u32 a[26], r[3] = { 0, 0, 0 }, i, op = iop_rd(CH(c, op));
@@ -307,6 +337,12 @@ static void do_request(int c, u32 stack)
 		break;
 	case OP_HOOK:
 		r[0] = do_hook(a[0], a[1], a[2], a[3], a[4]);
+		break;
+	case OP_FIND:
+		r[0] = do_find(a[0], a[1], a[2], a[3]);
+		break;
+	case OP_FORGET:
+		do_forget(a[0], a[1], r);
 		break;
 	case OP_UNHOOK:
 		r[0] = do_unhook(a[0]);

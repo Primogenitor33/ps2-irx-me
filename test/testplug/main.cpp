@@ -25,6 +25,18 @@ static void skip(Context &c)
 	T(!a || b - a >= 28);
 	c.skip_and_return(0x1234);
 }
+static void code_hook(Context &c) { c.r[A0] += 1000; }
+static int changes, last_hook = -1;
+static void code_changed(u32 result)                    // the "level" was replaced, see scenario_sdk.cpp
+{
+	static const Pattern code[] = { { 0x24820000, 0xFFFF0000 }, { 0x24420055 }, { 0x03E00008 } };
+	u32 at = find(0x314000, 0x314040, code);
+	T(at == 0x314000u + 16 * (changes > 2 ? 2 : changes));
+	T(changes == 0 || unhook(last_hook) == ERR_ARG);       // the core has given it up already
+	T((last_hook = hook(at, code_hook)) >= 0);
+	T(result == u32(changes > 2 ? 2 : changes));
+	put<u32>(V(14), ++changes);
+}
 static void ch1(Context &c) { *(int *)c.user += 1; }
 static void frame(void *u) { frames++; put<u32>(V(12), frames); }
 static void late(void *u)
@@ -86,6 +98,8 @@ IRXME_PLUGIN("testplug", 1, 0)
 	ids[1] = hook(0x330300, ch1, 0, &chain2);
 	T(hook_native(0x330200, ee::native, ee::original_slot) >= 0);
 	T(on_frame(frame, 0) == 0);
+	T(find(0x300000, 0x300040, { { 0x12345678 } }) == 0);
+	T(on_code_change(code_changed) == (game.code_loader ? 0 : ERR_ARG));
 	t.attr = TH_C; t.option = 0; t.thread = late; t.stacksize = 0x1000; t.priority = 50;
 	StartThread(CreateThread(&t), ids);
 	printf("boot: %d checks, %d bad\n", n, bad);

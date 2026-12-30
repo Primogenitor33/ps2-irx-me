@@ -3,7 +3,8 @@
 A game needs one description, `games/<id>/game.hpp`. The loader, core, SDK and the plugins in
 `plugins/` are built from it. Replacing the game's own data files takes a plugin on top.
 
-Only Persona 3 FES has been done so far. Expect to find things this page doesn't cover.
+Persona 3 FES and Ratchet & Clank have been done so far, and they needed quite different things. Expect
+to find more that this page doesn't cover.
 
 ## What to look for
 
@@ -16,8 +17,10 @@ as Ghidra with an R5900 extension, and PCSX2 with its debugger.
 | `entry` | A function that runs once, before any module is loaded. Normally `main()` | The start-up code at the ELF entry point ends with a `jal` to it |
 | `entry_code` | Its first two instructions, as words | Must not be branches or jumps |
 | `load_module` | `sceSifLoadModule(path, arglen, args)` | Follow the references to a string like `cdrom0:\...\SIO2MAN.IRX;1` |
+| `load_file` | Only if `load_module` is 0, because the game loads its modules from memory: the addresses of `sceSifLoadFileInit`, `sceSifCallRpc` and the client data between them | Start at `sceSifLoadModuleBuffer` |
 | `load_module_hook` | The function all module loads pass through, path as first argument. Use the same as `load_module` if there is no better one | `load_module` usually only calls this one |
 | `trigger` | The first call of this starts the core. Normally the same as `load_module_hook` | It must run **after** the game resets the IOP, or the core is wiped again |
+| `code_loader`, `code_start`, `code_end` | Only if the game replaces part of its own code, for each level for example: the function that puts it in place, and where it goes | Compare the memory at two moments |
 | `late_trigger` | Optional second loader, for when the first doesn't work | Something later in the boot |
 | `memory_start`, `memory_end` | Memory that will be ours: at least 205 KB, 1 MB is comfortable | See below |
 | `patches` | Words that must change so the game keeps out of it | See below |
@@ -31,6 +34,10 @@ For a [real console](HARDWARE.md), fill in `neutrino`:
 | `trigger_code` | The first two instructions of `trigger` |
 
 ## Making room in memory
+
+**Try this first:** `000C0000`-`00100000` lies below the program and is left over from the console's start-up. Most
+games don't touch it. It leaves 115 KB for plugins and needs no patch. Look for code that uses addresses in
+there, and let a plugin fill it with a pattern and watch it while you play. If you need more room, read on.
 
 Most games give everything after the program to their heap. The start-up code passes the
 address to the kernel (`SetupHeap`), and the game's own allocator may keep a copy. Raise that

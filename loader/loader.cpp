@@ -52,14 +52,31 @@ extern "C" void loader_install()
 }
 #endif
 
+#ifndef PRELOADED
+static int load(const char *path, int arglen, const char *args)
+{
+	if constexpr (game.load_module != 0)
+		return reinterpret_cast<int (*)(const char *, int, const char *)>(game.load_module)(path, arglen, args);
+	// LOADFILE's function 0. The memory for plugins is still unused.
+	struct Request { int result, arglen; char path[252], args[252]; };
+	auto r = reinterpret_cast<Request *>((game.heap() + 63) & ~63u);
+	if (reinterpret_cast<int (*)()>(game.load_file.init)() < 0) return -1;
+	r->arglen = arglen;
+	for (int i = 0; (r->path[i] = path[i]); i++) ;
+	for (int i = 0; i < arglen; i++) r->args[i] = args[i];
+	using CallRpc = int(address client, int function, int mode, void *send, int sent, void *receive, int received, void *done, void *user);
+	if (reinterpret_cast<CallRpc *>(game.load_file.call_rpc)(game.load_file.client, 0, 0, r, sizeof(*r), r, 8, nullptr, nullptr) < 0) return -1;
+	return r->result;
+}
+#endif
+
 extern "C" void loader_boot()
 {
 	set_trigger(saved[0], saved[1]);
 #ifndef PRELOADED
-	using LoadModule = int(const char *path, int arglen, const char *args);
 	// The id goes along as an argument: the core refuses to run in another game.
-	if (reinterpret_cast<LoadModule *>(game.load_module)("host:irxme/" IRXME_GAME_ID "/irxme.irx", sizeof(IRXME_GAME_ID), IRXME_GAME_ID) < 0)
-		return;                                   // no file, or Host Filesystem is off
+	// Fails if there is no such file, or Host Filesystem is off.
+	if (load("host:irxme/" IRXME_GAME_ID "/irxme.irx", sizeof(IRXME_GAME_ID), IRXME_GAME_ID) < 0) return;
 #endif
 	auto agent = reinterpret_cast<volatile AgentHeader *>(game.agent() | 0x20000000); // uncached
 	if (agent->magic != MAGIC) return;

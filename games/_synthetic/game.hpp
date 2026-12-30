@@ -16,6 +16,9 @@ inline constexpr irxme::Game game{
 	.load_module_hook = 0x00455670,                   // no separate internal function
 	.trigger          = 0x00455670,
 	.late_trigger     = 0,
+	.code_loader      = 0x00466660,
+	.code_start       = 0x00314000,
+	.code_end         = 0x00314040,
 
 	.memory_start = 0x01230040,
 	.memory_end   = 0x01290000,

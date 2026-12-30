@@ -31,6 +31,7 @@ public:
 		strcpy(text, "host:");
 		if (*root) *this << root << "/";
 	}
+	const char *c_str() const { return text; }
 	Path &operator<<(const char *s)
 	{
 		if (strlen(text) + strlen(s) < sizeof(text)) strcat(text, s);
@@ -67,6 +68,10 @@ inline void before_load_module(irxme::Context &ctx)
 	Path path;
 	if (*s && (path << s).exists(name)) path.replace(ctx, irxme::A0);
 }
-inline int hook_modules() { return irxme::hook(irxme::game.load_module_hook, before_load_module); }
+inline int hook_modules()
+{
+	if (!irxme::game.load_module_hook) return irxme::ERR_ARG;     // modules without names
+	return irxme::hook(irxme::game.load_module_hook, before_load_module);
+}
 
 } // namespace hostfs

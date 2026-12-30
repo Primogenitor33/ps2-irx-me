@@ -14,6 +14,6 @@ template <class... A> int kept(u32 function, A... args) { return kept_thunk(func
 
 extern "C" int load_module(const char *path, int arglen, const char *args);
 IRXME_THUNK_(load_module, " la $25, load_module_address\n");
-asm(".globl load_module_address\n load_module_address = %0\n" :: "i"(irxme::game.load_module));
+asm(".globl load_module_address\n load_module_address = %0\n" :: "i"(irxme::game.load_module ? irxme::game.load_module : irxme::game.trigger));
 
 #define V(n) (*reinterpret_cast<volatile int *>(0x300000 + 4 * (n)))

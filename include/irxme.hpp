@@ -122,6 +122,21 @@ u32 temporary_string(Context &ctx, const char *s) asm("irxme_temporary_string");
 // Called once per vblank with the game frozen. Returns 0 or an error.
 int on_frame(void (*cb)(void *user), void *user = nullptr) asm("irxme_on_frame");
 
+// ---- games that replace their own code --------------------------------------------
+// Some games load other code over part of the program, for each level for example.
+// Hooks and patches in that part are gone then, and functions may have moved.
+//
+// find() looks for instructions in [from, to) and returns their EE address or 0. A
+// bit of the word is only compared if it is set in the mask. At most 32 words.
+struct Pattern { u32 word, mask = 0xFFFFFFFF; };
+u32 find(u32 from, u32 to, const Pattern *pattern, int count) asm("irxme_find");
+template <int N> u32 find(u32 from, u32 to, const Pattern (&pattern)[N]) { return find(from, to, pattern, N); }
+// Calls cb now, and again each time the game has put new code in place and not yet
+// run it. Hooks that were overwritten have been removed by then. Only for games
+// whose description has a code_loader, otherwise ERR_ARG. At most 8 in total.
+// result: what the game's code loader returned, 0 for the call right away.
+int on_code_change(void (*cb)(u32 result)) asm("irxme_on_code_change");
+
 // Called once, after every plugin was loaded and before the game continues. At
 // most 4 in total. Works even if the drive with plugins.txt can't be read, when
 // something else than the core loads the module.

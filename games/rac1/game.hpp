@@ -1,0 +1,44 @@
+// Ratchet & Clank, US release. Compare it with your own disc:
+//   ./irxme check rac1 SCUS_971.99
+//
+// The program has two parts. 00100080-0015EF00 ("core") stays in memory. What
+// follows up to 0023D360 belongs to the current level: the game replaces it, code
+// included, on every level change. Every address below is in the core.
+#pragma once
+#include <irxme/game.hpp>
+
+namespace games::rac1 {
+inline constexpr irxme::Game game{
+	.id     = "rac1",
+	.name   = "Ratchet & Clank (U)",
+	.serial = "SCUS-97199",
+	.crc    = 0xCE4933D0,
+
+	.entry            = 0x0012D9D8,             // main()
+	.entry_code       = { 0x27BDFFE0, 0x7FB00000 },
+	.load_module      = 0,                      // modules come from memory, without names
+	.load_file        = {
+		.init     = 0x0011C9E0,                 // sceSifLoadFileInit
+		.call_rpc = 0x0011B1C8,                 // sceSifCallRpc
+		.client   = 0x00158400,
+	},
+	.load_module_hook = 0,
+	.trigger          = 0x0011CB70,             // _sceSifLoadModuleBuffer
+	.late_trigger     = 0,
+	.code_loader      = 0x0012D8F8,             // copies a level's code in, returns the level's main()
+	.code_start       = 0x0015EF00,
+	.code_end         = 0x00300000,             // the longest one seen so far ends below 00250000
+
+	.memory_start = 0x000C0000,                 // below the program, nobody uses it
+	.memory_end   = 0x00100000,
+	.patches = {},
+
+	.neutrino = {
+		.elf          = "SCUS_971.99",
+		.hook         = 0x0012D8D8,             // "jal main"
+		.hook_code    = 0x0C04B676,
+		.trigger_code = { 0x27BDFF70, 0xFFB60070 },
+	},
+};
+static_assert(!irxme::problem(game));
+}

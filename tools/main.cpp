@@ -75,8 +75,11 @@ static void release()
 		if (fs::exists(dist / "neutrino")) { fs::copy(dist / "neutrino", w / "neutrino", fs::copy_options::recursive); fs::copy(root() / "docs/HARDWARE.md", w); }
 		fs::path h = w / "next_to_game/irxme" / id;
 		fs::create_directories(h);
-		for (auto f : { "irxme.irx", "hostfs.irx" }) fs::copy(dist / "next_to_game/irxme" / id / f, h);
-		save(h / "plugins.txt", std::string_view("# One plugin per line: file.irx [args]\r\nhostfs.irx\r\n"));
+		fs::copy(dist / "next_to_game/irxme" / id / "irxme.irx", h);
+		// The general hostfs replaces modules by name, which not every game has.
+		bool files = e.game.load_module_hook || fs::exists(root() / "games" / id / "plugins/hostfs");
+		if (files) fs::copy(dist / "next_to_game/irxme" / id / "hostfs.irx", h);
+		save(h / "plugins.txt", std::string("# One plugin per line: file.irx [args]\r\n") + (files ? "hostfs.irx\r\n" : ""));
 		for (auto f : { "docs/INSTALL.md", "CHANGELOG.md", "LICENSE" }) fs::copy(root() / f, w);
 		if (fs::path r = root() / "games" / id / "README.md"; fs::exists(r)) fs::copy(r, w / "GAME.md");
 		fs::path zip = out / std::format("ps2-irx-me-{}-{}.zip", version, id);

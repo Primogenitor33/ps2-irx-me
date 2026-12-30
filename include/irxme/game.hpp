@@ -19,6 +19,14 @@ struct Neutrino {                       // optional, for a real console
 	unsigned int trigger_code[2];       // first two instructions of Game::trigger
 };
 
+// For a game that loads its IOP modules from memory and has no function that takes
+// a path. The loader then asks the IOP itself, through the game's own library.
+struct LoadFile {
+	address init;                       // sceSifLoadFileInit()
+	address call_rpc;                   // sceSifCallRpc(client, function, mode, ...)
+	address client;                     // the client data that init fills in
+};
+
 struct Game {
 	const char *id;                     // equals the folder name, players see it
 	const char *name, *serial;
@@ -26,18 +34,30 @@ struct Game {
 
 	address entry;                      // runs once before any module is loaded, normally main()
 	unsigned int entry_code[2];         // its first two instructions
-	address load_module;                // sceSifLoadModule(path, arglen, args)
-	address load_module_hook;           // the function every module load passes through
+	address load_module;                // sceSifLoadModule(path, arglen, args), or 0: use load_file
+	LoadFile load_file;                 // only without load_module
+	address load_module_hook;           // every module load by path passes through this, or 0
 	address trigger;                    // its first call starts the core
 	address late_trigger;               // optional second loader, or 0
+
+	// For a game that replaces part of its program while it runs, such as the code of
+	// a level: the function that puts new code in place, or 0. See on_code_change().
+	address code_loader;
+	address code_start, code_end;       // the part of memory where that code goes
 
 	address memory_start, memory_end;   // everything in between is ours
 	MemoryPatch patches[8];             // words that keep the game out of it
 	Neutrino neutrino;
 
+	// A function that runs for each module, whether by path or from memory.
+	constexpr address any_module_load() const { return load_module_hook ? load_module_hook : trigger; }
+
 	static constexpr unsigned int LOADER_SIZE = 0x300;
 	static constexpr unsigned int AGENT_SIZE = 0x23000;
 	static constexpr unsigned int MIN_HEAP = 0x10000;
+	// Below 0x100000 lies memory of the console's start-up program. From here on
+	// neither the kernel, nor Neutrino, nor most games use it.
+	static constexpr address LOW_MEMORY = 0x000C0000;
 	constexpr address loader() const { return memory_start; }
 	constexpr address agent() const { return memory_start + LOADER_SIZE; }
 	constexpr address heap() const { return agent() + AGENT_SIZE; }
@@ -66,15 +86,26 @@ constexpr const char *problem(const Game &g)
 	if (!g.crc) return "crc is missing";
 	if (!code(g.entry)) return "entry: not a code address";
 	if (is_branch(g.entry_code[0]) || is_branch(g.entry_code[1])) return "entry_code: a branch or jump can't be moved, pick another entry";
-	if (!code(g.load_module)) return "load_module: not a code address";
-	if (!code(g.load_module_hook)) return "load_module_hook: not a code address";
+	if (g.load_module) {
+		if (!code(g.load_module)) return "load_module: not a code address";
+		if (!code(g.load_module_hook)) return "load_module_hook: not a code address";
+	} else {
+		if (!code(g.load_file.init) || !code(g.load_file.call_rpc) || !code(g.load_file.client)) return "load_module or all of load_file is required";
+		if (g.load_module_hook) return "load_module_hook: needs load_module";
+	}
 	if (!code(g.trigger)) return "trigger: not a code address";
 	if (g.late_trigger && !code(g.late_trigger)) return "late_trigger: not a code address";
+	if (g.code_loader) {
+		if (!code(g.code_loader)) return "code_loader: not a code address";
+		if (!code(g.code_start) || g.code_end <= g.code_start || g.code_end > 0x02000000) return "code_start, code_end: not a range";
+		if (g.code_start < g.memory_end && g.code_end > g.memory_start) return "code_start, code_end: overlaps the memory for plugins";
+		if (g.code_loader >= g.code_start && g.code_loader < g.code_end) return "code_loader: must not be in the part that is replaced";
+	}
 	const address triggers[] = { g.trigger, g.late_trigger };
 	for (address t : triggers)
 		if (t && t + 8 > g.entry && t < g.entry + 8) return "trigger overlaps entry";
 	if (g.memory_start % 16 || g.memory_end % 16) return "memory: must be 16-byte aligned";
-	if (g.memory_start < 0x00100000 || g.memory_end > 0x02000000) return "memory: outside the game's RAM";
+	if (g.memory_start < Game::LOW_MEMORY || g.memory_end > 0x02000000) return "memory: outside the game's RAM";
 	if (g.memory_end < g.heap() + Game::MIN_HEAP) return "memory: at least 0x33300 bytes are needed";
 	for (const auto &p : g.patches)
 		if (p.at && !code(p.at)) return "patches: bad address";

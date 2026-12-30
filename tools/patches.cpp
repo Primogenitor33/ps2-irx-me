@@ -111,7 +111,7 @@ bool check_game(const Game &g, const fs::path &path)
 		word("trigger, 1st instruction", g.trigger, g.neutrino.trigger_code[0]);
 		word("trigger, 2nd instruction", g.trigger + 4, g.neutrino.trigger_code[1]);
 	}
-	for (auto [what, a] : { std::pair{ "load_module", g.load_module }, { "load_module_hook", g.load_module_hook }, { "trigger", g.trigger }, { "late_trigger", g.late_trigger } })
+	for (auto [what, a] : { std::pair{ "load_module", g.load_module }, { "load_module_hook", g.load_module_hook }, { "load_file.init", g.load_file.init }, { "load_file.call_rpc", g.load_file.call_rpc }, { "load_file.client", g.load_file.client }, { "trigger", g.trigger }, { "late_trigger", g.late_trigger } })
 		if (u32 v; a && !e.word(a, v)) { ok = false; say("BAD  {}: {:08X} is outside the file", what, a); }
 	for (auto &s : e.segments)
 		if (s.type == 1 && s.address < g.memory_end && s.address + s.memory_size > g.memory_start) {

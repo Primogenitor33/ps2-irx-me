@@ -28,7 +28,9 @@ uncached mirrors, the scratchpad and the hardware registers.
 |---|---|
 | `id`, `name`, `serial`, `crc` | Which game this build is for |
 | `load_module` | `sceSifLoadModule(path, arglen, args)` |
-| `load_module_hook` | Hook this one to see every module load. The path is `A0` |
+| `load_module_hook` | Hook this one to see every module load. The path is `A0`. 0 if the game loads modules without a path |
+| `any_module_load()` | Runs for every module in every game, with or without a path |
+| `code_start`, `code_end` | The part of the program the game replaces, or 0 |
 | `heap()`, `heap_end()` | Memory for plugins |
 
 ## EE heap
@@ -86,6 +88,25 @@ Registers you don't change keep all their 128 bits.
 
 `int on_frame(void (*cb)(void *user), void *user)` calls `cb` once per vertical blank
 with the game frozen. At most 8 in total.
+
+## Games that replace their own code
+
+Some games load other code over part of the program, for each level for example. Hooks and patches there are
+gone then, and functions may have moved. This is for games whose description has a `code_loader`.
+
+| Function | |
+|---|---|
+| `int on_code_change(void (*cb)(u32 result))` | Calls `cb` now, and again each time new code is in place and hasn't run yet. Hooks in the replaced part have been removed by then. `result` is what the game's code loader returned, 0 the first time. At most 8 in total |
+| `u32 find(u32 from, u32 to, const Pattern (&pattern)[N])` | Looks for instructions, returns their address or 0. `Pattern` is `{ word, mask }`; without a mask the whole word has to match. At most 32 words. Works in every game |
+
+```cpp
+static void find_it(u32)
+{
+	static const Pattern start[] = { { 0x27BDFFD0 }, { 0x3C020000, 0xFFFF0000 }, { 0xAFB00010 } };
+	if (u32 at = find(game.code_start, game.code_end, start)) hook(at, before);
+}
+IRXME_PLUGIN("mymod", 1, 0) { on_code_change(find_it); return MODULE_RESIDENT_END; }
+```
 
 ## After loading
 

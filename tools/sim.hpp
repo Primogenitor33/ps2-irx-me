@@ -83,6 +83,7 @@ public:
 	std::map<int, std::string> names;              // stand-in functions by number
 	std::set<std::string> string_functions;        // those whose first argument is a string
 	bool internal_loader = true, reference = false, verbose = false;
+	bool rpc_ready = false;
 	std::function<void(Thread &)> before_step;     // EE only
 
 	explicit Machine(fs::path host_folder);

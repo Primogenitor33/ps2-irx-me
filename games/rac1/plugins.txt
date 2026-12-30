@@ -1,0 +1,4 @@
+# Loaded in order. One per line: file.irx [args]. Lines starting with # are ignored.
+# Replacing files is not possible in this game yet.
+bolts.irx 10
+#template.irx

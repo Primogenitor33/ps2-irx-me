@@ -2,6 +2,8 @@
 #include "../tools/tool.hpp"
 #include "p3fes/game.hpp"
 #include "p3fes/test/checks.hpp"
+#include "rac1/game.hpp"
+#include "rac1/test/checks.hpp"
 #include "_synthetic/game.hpp"
 #include "_synthetic/test/checks.hpp"
 
@@ -13,5 +15,6 @@ static const std::vector<StandIn> p3fes_stand_ins{ GAME_STAND_INS(ROW) };
 
 const std::vector<Entry> all_games{
 	{ games::p3fes::game, p3fes_stand_ins, games::p3fes::checks },
+	{ games::rac1::game, {}, games::rac1::checks },
 	{ games::_synthetic::game, {}, games::_synthetic::checks },
 };

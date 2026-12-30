@@ -23,6 +23,10 @@ using irxme::game;
 COMMON_STAND_INS(FUNCTION)
 GAME_STAND_INS(FUNCTION)
 FUNCTION(load_module, 0, 0)
+#ifndef PCSX2
+FUNCTION(load_file_init, 0, 6)                  // only linked if the game has no load_module
+FUNCTION(call_rpc, 0, 7)
+#endif
 
 // Public sceSifLoadModule around an internal one, as Sony's library has it.
 // Left out by the build when a game has only one.

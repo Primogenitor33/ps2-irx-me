@@ -6,6 +6,26 @@ __attribute__((section(".t1"), noinline)) float pickf_impl(int a, float x, int b
 { V(0) = a; V(1) = b; return a > b ? x : y; }
 __attribute__((section(".t2"), noinline)) int nested_impl(int x) { return inner("in-nested", x, 0) ? x * 10 : 0; }
 IRXME_FUNCTION(int, sum9, 0x310000, int,int,int,int,int,int,int,int,int);
+/* a "level": swap(n) puts code for x + n + 0x55 at 314000 + n * 16, and nothing where it was before */
+__attribute__((section(".t5"), noinline)) int swap_impl(int version)
+{
+	auto place = reinterpret_cast<volatile u32 *>(0x314000);
+	for (int i = 0; i < 16; i++) if (version != 2 || game.code_end <= 0x314000) place[i] = 0;   /* 2 leaves the old hook standing, if that is in the replaced area */
+	place += version * 4;
+	place[0] = 0x24820000 | version; place[1] = 0x24420055; place[2] = 0x03E00008;
+	for (int what = 0; what <= 2; what += 2) {
+		register int a asm("$4") = what; register int n asm("$3") = 0x64;
+		asm volatile("syscall" : "+r"(a), "+r"(n) :: "$2", "$5", "$6", "$7", "$8", "$9", "$10", "$11", "$12", "$13", "$14", "$15", "$24", "$25", "memory");
+	}
+	return version;
+}
+asm(".section .t6, \"ax\"\n .word 0x24820000, 0x24420055, 0x03E00008, 0\n .space 48\n .text\n");
+IRXME_THUNK_(swap, " la $25, swap_address\n");
+asm(".globl swap_address\n swap_address = %0\n" :: "i"(game.code_loader ? game.code_loader : 0x314000));
+extern "C" int swap(int version);
+IRXME_FUNCTION(int, code0, 0x314000, int);
+IRXME_FUNCTION(int, code1, 0x314010, int);
+IRXME_FUNCTION(int, code2, 0x314020, int);
 IRXME_FUNCTION(float, pickf, 0x311000, int, float, int, float);
 IRXME_FUNCTION(int, nested, 0x312000, int);
 IRXME_FUNCTION(int, mid, 0x320000, int);
@@ -29,5 +49,13 @@ extern "C" void scenario()
 	check("thread", V(11));
 	check("frames", V(12) > 0);
 	check("unhooked", tc(1));
+	if (game.code_loader) {
+		check("code0", code0(5));               /* +1000 by the plugin's hook */
+		check("swap", swap(1));
+		check("code1", code1(5));
+		swap(2); swap(2);
+		check("code2", code2(5));
+		check("changes", V(14));
+	}
 	V(13) = 1;
 }
