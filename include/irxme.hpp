@@ -1,0 +1,148 @@
+// PS2-IRX-ME: write IOP modules (IRX) in C++ that read, write, call and hook
+// the EE side of a PS2 game.
+//
+// An IRX runs on the IOP, a separate CPU with its own RAM. Game addresses are
+// therefore plain numbers here, never pointers you can dereference.
+#pragma once
+#include <initializer_list>
+extern "C" {
+#include <types.h>
+#include <irx.h>
+#define export export_                  // a parameter name in loadcore.h
+#include <loadcore.h>
+#undef export
+#include <stdio.h>
+}
+#include <irxme/protocol.hpp>
+
+// Addresses differ between games, so a plugin only loads in the game it was
+// built for. "#define IRXME_ANY_GAME" before the include if it uses none:
+// irxme::game is not available then, and one build runs everywhere.
+#ifdef IRXME_ANY_GAME
+#include <irxme/game.hpp>
+#else
+#include <irxme/current.hpp>
+#ifndef IRXME_NO_TAG
+[[gnu::used]] static const char irxme_game_tag[] = "IRXME=" IRXME_GAME_ID;
+#endif
+#endif
+
+// Name (8 characters are safe) and version of the module. Goes in front of
+// "int _start(int argc, char *argv[])".
+#define IRXME_PLUGIN(name, major, minor) \
+	IRX_ID(name, major, minor) \
+	extern "C" int _start(int argc, char *argv[])
+
+namespace irxme {
+
+// ---- memory ------------------------------------------------------------------
+int read(void *dst, u32 ee_src, u32 len) asm("irxme_read");
+int write(u32 ee_dst, const void *src, u32 len) asm("irxme_write");
+int fill(u32 ee_dst, int byte, u32 len) asm("irxme_fill");
+// Copies at most max-1 chars plus NUL; returns the copied length.
+int read_string(char *dst, u32 ee_src, u32 max) asm("irxme_read_string");
+// Like write, but also makes the change visible to instruction fetch.
+int patch_code(u32 ee_dst, const void *src, u32 len) asm("irxme_patch_code");
+
+// One value: get<u32>(address), put<u16>(address, 5), put(address, 1.5f).
+// get returns zero on error.
+template <class T> T get(u32 ee) { T v{}; read(&v, ee, sizeof(T)); return v; }
+template <class T> int put(u32 ee, T v) { return write(ee, &v, sizeof(T)); }
+
+// EE heap for your data and code, 16-byte aligned. 0 on failure.
+u32 alloc(u32 size) asm("irxme_alloc");
+int reserve(u32 ee_addr, u32 size) asm("irxme_reserve");   // claim a fixed range
+int free(u32 ee_addr) asm("irxme_free");
+
+// ---- calling game functions ----------------------------------------------------
+constexpr u32 bits(float f) { return __builtin_bit_cast(u32, f); }
+constexpr float real(u32 u) { return __builtin_bit_cast(float, u); }
+
+struct Call {
+	u32 func;
+	u32 a[8];                           // a0-a3, t0-t3 (32-bit, sign-extended)
+	u32 f[8];                           // f12-f19, raw bits
+	u32 stack[8];                       // 9th and later integer arguments
+	u32 v0, v1;                         // results
+	u32 f0;                             // float result, raw bits
+};
+// Returns 0 or an ERR_*.
+int call(Call &c) asm("irxme_call");
+// call(address, 1, 2.5f, 3): up to 8 integers and 8 floats in any order.
+// Returns v0, or 0 when the call could not be made.
+template <class... A> u32 call(u32 func, A... args)
+{
+	Call c;
+	int n = 0, m = 0;
+	c.func = func;
+	for (u32 *p = c.a; p < &c.v0; p++) *p = 0;
+	([&] {
+		if constexpr (__is_same(A, float)) c.f[m++] = bits(args);
+		else c.a[n++] = static_cast<u32>(args);
+	}(), ...);
+	return call(c) ? 0 : c.v0;
+}
+
+// ---- hooking -------------------------------------------------------------------
+enum Register { V0 = 2, V1, A0, A1, A2, A3, T0, T1, T2, T3, S0 = 16, GP = 28, SP, FP, RA };
+
+struct Context {
+	volatile unsigned int *r;           // 32 GPRs, low 32 bits: ctx.r[A0]
+	volatile unsigned int *f;           // 32 FPRs, raw bits: ctx.f[12] is the first float argument
+	u32 frame;                          // EE address of the full register frame
+	void *user;                         // the pointer you gave hook()
+	volatile unsigned int &cookie;      // yours, carried from before to after
+	volatile unsigned int &skip;
+	Channel *channel;
+
+	// In "before": don't run the original, return this instead.
+	void skip_and_return(u32 value) { r[V0] = value; skip = 1; }
+};
+using Callback = void(Context &ctx);
+
+// Hook a function. Either callback may be nullptr. Returns id >= 0 or an error.
+// The game thread that hit the hook is frozen while a callback runs, and every
+// call into irxme made inside the callback executes on that thread.
+int hook(u32 func, Callback *before, Callback *after = nullptr, void *user = nullptr) asm("irxme_hook");
+// Hook any instruction; all registers can be read and changed (except sp).
+// Address and address+4 must not be a branch or its slot.
+int hook_instruction(u32 addr, Callback *cb, void *user = nullptr) asm("irxme_hook_instruction");
+// Redirect a function to EE code you uploaded. No IOP round trip. ee_slot (EE
+// address of a function pointer, or 0) receives an address that calls the
+// original. It is written before the hook goes live.
+int hook_native(u32 func, u32 ee_replacement, u32 ee_slot = 0) asm("irxme_hook_native");
+// ERR_BUSY: another hook was placed on top. A callback hook is then muted; a
+// native hook stays active, so unhook in reverse order.
+int unhook(int id) asm("irxme_unhook");
+
+// Inside a callback: copy a string to EE memory, valid until the hooked function
+// returns. Returns its EE address, 0 if out of room (512 bytes per call).
+u32 temporary_string(Context &ctx, const char *s) asm("irxme_temporary_string");
+
+// Called once per vblank with the game frozen. Returns 0 or an error.
+int on_frame(void (*cb)(void *user), void *user = nullptr) asm("irxme_on_frame");
+
+// Events that never reached a callback because all channels were busy.
+u32 dropped_events() asm("irxme_dropped_events");
+
+// ---- EE code built with the plugin -----------------------------------------------
+struct Payload {
+	u32 base, size;
+	const void *image;
+	const unsigned int *patches;        // {address, bytes, words...}, ..., 0
+};
+// Upload the plugin's EE code and apply its in-place edits. Call it from _start:
+// the game is frozen then, so it never sees a half-done patch.
+inline int install(const Payload &p)
+{
+	int r = 0;
+	if (p.size) {
+		if ((r = reserve(p.base, p.size)) < 0) return r;
+		if ((r = patch_code(p.base, p.image, p.size)) < 0) return r;
+	}
+	for (const unsigned int *q = p.patches; q[0]; q += 2 + q[1] / 4)
+		if ((r = patch_code(q[0], q + 2, q[1])) < 0) return r;
+	return 0;
+}
+
+} // namespace irxme

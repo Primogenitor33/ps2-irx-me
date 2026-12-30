@@ -1,0 +1,90 @@
+#include <irxme.hpp>
+#include <ee.hpp>
+extern "C" {
+#include <sysclib.h>
+#include <thbase.h>
+}
+using namespace irxme;
+#define V(n) (0x300000 + 4 * (n))
+#define T(c) do { n++; if (!(c)) { bad++; printf("FAIL line %d\n", __LINE__); } } while (0)
+static int n, bad, frames, chain1, chain2;
+static void sum_pre(Context &c) { c.r[A0] = 100; c.cookie = 1; }
+static void sum_post(Context &c) { c.r[V0] += c.cookie; }
+static void f_pre(Context &c) { T(c.f[12] == bits(1.5f)); T(c.f[13] == bits(2.5f)); T(c.r[A1] == 3); c.f[12] = bits(8.0f); }
+static void nest_pre(Context &c) { T(call(0x310000, 1, 0, 0, 0) == 101); }
+static void mid(Context &c) { T(c.r[V0] == 10 && c.r[T0] == 7); c.r[T0] = 90; }
+/* A slow callback must not keep the EE from taking interrupts. V(20) counts
+ * vblanks in the PCSX2 stand-in; the simulator leaves it at 0. */
+static void skip(Context &c)
+{
+	int a = get<u32>(V(20)), b;
+	DelayThread(500000);
+	b = get<u32>(V(20));
+	printf("vblanks during a 0.5 s callback: %d\n", b - a);
+	T(!a || b - a >= 28);
+	c.skip_and_return(0x1234);
+}
+static void ch1(Context &c) { *(int *)c.user += 1; }
+static void frame(void *u) { frames++; put<u32>(V(12), frames); }
+static void late(void *u)
+{
+	Call k; u32 i;
+	while (!get<u32>(V(10))) DelayThread(1000);
+	T(chain1 == 1 && chain2 == 1);
+	T(unhook((int)((u32 *)u)[0]) == ERR_BUSY);   /* bottom of the chain */
+	T(unhook((int)((u32 *)u)[1]) == 0);
+	memset(&k, 0, sizeof(k)); k.func = 0x310000;
+	for (i = 0; i < 8; i++) k.a[i] = i + 1;
+	k.a[0] = 0; k.stack[0] = 9;
+	T(call(k) == 0 && k.v0 == 100 + 4 + 9 + 16 + 25 + 36 + 49 + 64 + 81 + 1);
+	memset(&k, 0, sizeof(k)); k.func = 0x311000;
+	k.a[0] = 1; k.a[1] = 3; k.f[0] = bits(1.5f); k.f[1] = bits(2.5f);
+	T(call(k) == 0 && k.f0 == bits(2.5f));
+	T(call(0x311000, 1, 1.5f, 3, 2.5f) != 0 || get<u32>(V(1)) == 3);
+	k.func = 0x40000000; T(call(k) == ERR_FAULT);
+	printf("late: %d checks, %d bad\n", n, bad);
+	put<u32>(V(11), bad ? 2 : 1);
+	ExitDeleteThread();
+}
+IRXME_PLUGIN("testplug", 1, 0)
+{
+	static u8 a[700], b[700];
+	static u32 ids[2];
+	u32 i, j, p, q, r; iop_thread_t t; char s[8];
+	T(argc == 3 && !strcmp(argv[1], "one") && !strcmp(argv[2], "two"));
+	for (i = 0; i < sizeof(a); i++) a[i] = i * 7;
+	for (i = 0; i < 4; i++) for (j = 0; j < 4; j++) {
+		memset(b, 0, sizeof(b));
+		T(write(0x301000 + i, a + j, 600 + i) == 0);
+		T(read(b + 3 - j, 0x301000 + i, 600 + i) == 0);
+		T(!memcmp(a + j, b + 3 - j, 600 + i) && b[3 - j + 600 + i] == 0);
+	}
+	T(fill(0x301001, 0xAB, 5) == 0 && get<u8>(0x301005) == 0xAB && get<u8>(0x301006) != 0xAB);
+	T(write(0x301000, "hello", 6) == 0);
+	T(read_string(s, 0x301000, 8) == 5 && !strcmp(s, "hello"));
+	T(read_string(s, 0x301000, 4) == 3 && !strcmp(s, "hel"));
+	T(read(b, 0, 4) == ERR_FAULT && write(0x1FFFFFF, a, 4) == ERR_FAULT);
+	T(write(0x70000010, a, 16) == 0 && get<u8>(0x70000011) == 7);
+	p = alloc(100); q = alloc(16); T(p == game.heap() && q == p + 112);
+	T(reserve(p + 200, 32) == 0 && reserve(p + 190, 32) == ERR_FULL);
+	T(free(p) == 0 && free(p) < 0 && alloc(112) == p);
+	r = alloc(game.heap_end() - game.heap()); T(r == 0);
+	T(reserve(game.heap() - 16, 16) < 0 && reserve(game.heap_end() - 16, 32) < 0);
+	T(hook(0x310000, sum_pre, sum_post, 0) >= 0);
+	T(hook(0x311000, f_pre, 0, 0) >= 0);
+	T(hook(0x312000, nest_pre, 0, 0) >= 0);
+	T(hook_instruction(0x320008, mid, 0) >= 0);
+	T(hook_instruction(0x320018, mid, 0) == ERR_RELOC);
+	T(hook(0x320018, skip, 0, 0) == ERR_RELOC);
+	T(hook(0x330100, skip, 0, 0) >= 0);
+	ids[0] = hook(0x330300, ch1, 0, &chain1);
+	ids[1] = hook(0x330300, ch1, 0, &chain2);
+	T(install(ee::payload) == 0 && get<u32>(0x300100) == ee::target);
+	put<u32>(ee::target, 77); T(call(0x300110) == 77);
+	T(hook_native(0x330200, ee::native, ee::original_slot) >= 0);
+	T(on_frame(frame, 0) == 0);
+	t.attr = TH_C; t.option = 0; t.thread = late; t.stacksize = 0x1000; t.priority = 50;
+	StartThread(CreateThread(&t), ids);
+	printf("boot: %d checks, %d bad\n", n, bad);
+	return MODULE_RESIDENT_END;
+}

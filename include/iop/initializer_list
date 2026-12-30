@@ -1,0 +1,15 @@
+// The IOP compiler comes without a C++ library. This is the one part the language
+// itself needs: { a, b, c } in range-for loops and function arguments.
+#pragma once
+namespace std {
+template <class T> class initializer_list {
+	const T *first = nullptr;
+	__SIZE_TYPE__ count = 0;
+	constexpr initializer_list(const T *f, __SIZE_TYPE__ n) : first(f), count(n) {}   // called by the compiler
+public:
+	constexpr initializer_list() = default;
+	constexpr __SIZE_TYPE__ size() const { return count; }
+	constexpr const T *begin() const { return first; }
+	constexpr const T *end() const { return first + count; }
+};
+}
