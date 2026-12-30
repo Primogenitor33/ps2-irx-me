@@ -13,6 +13,6 @@ extern "C" void scenario()
 		swap(2);
 		check("code2", code2(5));
 	}
-	for (int i = 0; i < 1500000; i++) V(21) = i;                /* some frames */
+	for (int i = 0; i < 6000000; i++) V(21) = i;                /* some frames */
 	check("end", 1);
 }

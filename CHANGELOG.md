@@ -2,11 +2,17 @@
 
 ## Unreleased
 
+- **A launcher for real consoles.** `irxme console` packs `irxme.elf` with Neutrino and the drivers. It shows the supported
+  games, and the settings for where each game and its mods are. See [The launcher](docs/HARDWARE.md#the-launcher).
+- **Plugins can write files on a real console.** They go into one container, `overlay.vfs`, that is laid over the mods
+  folder. The drive's own file system is never changed. `irxme vfs` makes and opens it. See
+  [Writing files](docs/HARDWARE.md#writing-files).
 - **Mods from the PS2's internal hard disk** in its own format: APA partitions with PFS. The game can be installed
   there too. See [Real console](docs/HARDWARE.md#the-ps2s-own-hard-disk-apa).
 - **Plugins can live in main RAM and take no IOP memory.** Put everything in `ee/`, include `irxme_ram.hpp`, get a
   `.ram` file. `plugins/ram_template` is a starting point.
 - The example mod `bolts` for Ratchet & Clank is no longer part of this repository. Mods live on their own.
+- Plugins in main RAM can load and save files, with `File`.
 - `find()` sees the game's own code where other plugins have hooks, so several mods can look for the same function.
 - **Second game: Ratchet & Clank** (US), with file replacement by disc position.
 - Games that load their modules from memory instead of by path.
@@ -17,8 +23,6 @@
 - The log says when hooked calls ran without the mods' code, and how much memory is left.
 - 76 KB more memory for plugins in every game.
 - `irxme disc entries`, `entry`, `unwad` and `wad` for Ratchet & Clank's disc.
-- `irxme kit` packs everything for a test on a real console, with a self-test that shows its results
-  on the TV.
 - **Fixed: playing from the original disc with Neutrino wrote to address 0**, which a real console may
   not survive. Use `-cfg=irxme-<game>-disc` there.
 - New function `on_loaded()`.

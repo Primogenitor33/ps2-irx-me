@@ -63,6 +63,28 @@ template <int N> u32 find(u32 from, u32 to, const Pattern (&pattern)[N]) { retur
 inline void write_code(u32 to, const void *from, u32 bytes) { irxme_ram_info.api->write_code(to, from, bytes); }
 template <int N> void write_code(u32 to, const u32 (&words)[N]) { write_code(to, words, sizeof(words)); }
 
+// Files next to the game, or in the mods folder on a console (saving needs an overlay.vfs there).
+//
+//   static File file;                             has to stay where it is until busy() is false
+//   file.save("mymod/score.bin", &score, sizeof(score));
+//   if (!file.busy() && file.result == sizeof(score)) ...
+//
+// Nothing waits: the work is done while the game goes on, and never before it has started.
+// The data must stay as it is as long as busy() is true.
+struct File : FileRequest {
+	bool busy() const { return state == FILE_BUSY; }
+	void load(const char *file, void *to, u32 room) { start(file, to, room, 0); }
+	void save(const char *file, const void *from, u32 bytes) { start(file, from, bytes, 1); }
+	void start(const char *file, const void *data, u32 bytes, u32 write)
+	{
+		u32 n = 0;
+		for (; n < sizeof(name) - 1 && file[n]; n++) name[n] = file[n];
+		name[n] = 0;
+		at = reinterpret_cast<u32>(data); size = bytes; saving = write; result = 0;
+		irxme_ram_info.api->file(this);
+	}
+};
+
 // The words after the file name in plugins.txt. The first one has number 0.
 inline const char *argument(int number)
 {

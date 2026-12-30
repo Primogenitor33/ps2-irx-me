@@ -4,9 +4,10 @@
 
 - Persona 3 FES from an ISO on the USB drive: the self-test passed, and mods worked.
 - Ratchet & Clank from its disc: the self-test passed, and replaced files and a plugin in main RAM worked.
+- The same with the mods on the internal hard disk (APA), started from a USB drive.
 
-Hard disks have only been checked in PCSX2 with emulated drives, which are more forgiving. Back up your memory cards
-before you try it.
+The launcher and writing files have only been checked in PCSX2 with emulated drives, which are more forgiving. Back up
+your memory cards before you try it.
 
 A console can't read pnach files and has no `host:`. [Neutrino](https://github.com/rickgaiser/neutrino)
 fills both gaps: it applies the patches, loads the core, and keeps the drivers for your drive
@@ -18,6 +19,37 @@ You need:
 - A way to start homebrew, for example uLaunchELF.
 - A drive formatted as FAT32 or exFAT (an ISO over 4 GB needs exFAT), or the PS2's internal hard disk in its own format (APA).
 - The game as an original disc or an ISO.
+
+## The launcher
+
+`irxme console --neutrino FOLDER` packs everything for a drive: `irxme.elf`, `neutrino/` with our files, and `mods/`. The
+output of a mod manager with the folders `mods` and `neutrino` is copied over it. [`console/README.txt`](../console/README.txt)
+is the guide for players.
+
+`irxme.elf` shows the supported games. For each, its settings say where the game is (disc, USB, installed on the hard disk,
+ISO on an exFAT hard disk, MX4SIO, iLink) and where the mods are. Game and mods can be on two drives if the mods are on USB or
+the hard disk. The names are fixed: `p3fes.iso` and `mods/p3fes`, next to the launcher or at the top of another drive. An
+installed game is found by the name of its program, such as `SLUS_216.21`.
+
+It writes the settings into `irxme.cfg`, without changing the size of the file. That file also takes what the menu doesn't offer:
+
+```ini
+# no menu, start this one right away:
+start = p3fes
+
+[p3fes]
+game = usb:/games/persona.iso
+mods = hdd:/other/p3fes
+# log, none, or test with the files of "irxme console --test":
+screen = none
+# an option for Neutrino:
+-gsm=fp2
+```
+
+Programs that write this file should fill it up to 2048 bytes with line breaks, because the menu can only save what fits. They
+should leave a file that is there already alone, and `overlay.vfs` too: both belong to the player.
+
+The rest of this page is for using Neutrino without the launcher.
 
 ## Set it up
 
@@ -47,8 +79,8 @@ Neutrino's command line decides both, and only loads the drivers for the drive y
 | Hard disk, installed as for HDLoader or OPL | the same disk | `neutrino.elf -bsd=ata -bsdfs=hdl "-dvd=hdl:Persona 3 FES" -cfg=irxme-p3fes` |
 | Disc | hard disk | `neutrino.elf -bsd=ata -cfg=irxme-p3fes-disc` |
 
-Use `-bsd=mx4sio` or `-bsd=ilink` for other drives, and `-bsd=ata` also for a FAT32 or exFAT hard disk. These have not been tried. ISO and
-mods must be on the same drive. The network and MMCE drivers don't work with this yet, because
+Use `-bsd=mx4sio` or `-bsd=ilink` for other drives, and `-bsd=ata` also for a FAT32 or exFAT hard disk. These have not been tried. Without
+the launcher, ISO and mods must be on the same drive. The network and MMCE drivers don't work with this yet, because
 they are not block devices.
 
 The `-disc` file is needed because Neutrino 1.9.0-beta6 writes to address 0 when it runs a game from its
@@ -67,11 +99,37 @@ To use another folder than `/mods/p3fes`, change `root=` in `config/irxme-p3fes.
 - Neutrino itself can stay on a USB drive or memory card.
 
 Tested in PCSX2 with a disk made by pfsshell and hdl-dump: both games with mods from the disk, and Ratchet & Clank from
-its disc with mods from the disk. Not tested on a real console.
+its disc with mods from the disk. Mods for Ratchet & Clank from such a disk worked on an SCPH-50001.
+
+## Writing files
+
+Put an `overlay.vfs` into the mods folder, next to `irxme/`:
+
+```bash
+irxme vfs create overlay.vfs 1024      # KB, from 64 to 65536
+```
+
+It is laid over the folder. `host:` shows both together, and everything that is written goes into this one file:
+
+- A new file is created in it.
+- A changed file is copied into it first. The one in the mods folder stays as it is.
+- A deleted file is only hidden.
+
+The drive's own file system is never changed, so a power cut can't damage it. Inside the container, every file has
+either its old or its new contents afterwards: a new version counts from the moment it is closed.
+
+`irxme vfs list`, `get`, `put` and `remove` look inside on a PC. `remove` undoes a change, the mods folder's file counts
+again. Copy the file to the drive as a whole, never create it there with a tool that leaves it unwritten. It works on
+FAT32, exFAT and APA drives, for up to 64 files with paths of up to 51 letters. It takes 7 KB of IOP memory, but only once
+something has been written.
+
+Tested in PCSX2 with emulated USB and hard drives. Not tested on a real console.
+
+PCSX2 doesn't need it: there `host:` writes ordinary files.
 
 ## Limits
 
-- Read only. Plugins can't write files.
+- Plugins can only write if the mods folder has an [`overlay.vfs`](#writing-files).
 - At most 1024 files in the mods folder, 8 folders deep, up to 4 GB each.
 - Names may only contain ASCII characters.
 - Drives with 512-byte sectors, partitioned as MBR, as APA, or not at all. GPT isn't supported.
@@ -91,7 +149,8 @@ its disc with mods from the disk. Not tested on a real console.
 
 ## Test it
 
-[`hwtest`](../hwtest) makes a ready-to-copy kit with a self-test that shows its results on the TV.
+`irxme console --neutrino FOLDER --test` adds a self-test. Set `screen = test` in `irxme.cfg`: before the game starts, it checks
+hooks, calls, reading and writing, and shows the results on the TV.
 
 ## Testing in PCSX2
 

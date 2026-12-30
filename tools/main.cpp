@@ -106,7 +106,7 @@ static int command(const std::vector<std::string> &a)
 		std::vector<std::string> names;
 		for (std::size_t i = 1; i < a.size(); i++) { if (a[i] == "--reference") i++; else names.push_back(a[i]); }
 		for (auto &e : all_games) build_game(e);          // some tests mix up two games on purpose
-		bool ok = test_descriptions();
+		bool ok = test_descriptions() & test_vfs();
 		for (auto *e : chosen(names)) {
 			build_tests(*e);
 			std::optional<fs::path> reference;
@@ -120,14 +120,13 @@ static int command(const std::vector<std::string> &a)
 		say("{}", build_plugin(e, source, out).string());
 	} else if (what == "check" && a.size() == 3) return check_game(find_game(a[1]).game, a[2]) ? 0 : 1;
 	else if (what == "disc") return disc_command(rest);
+	else if (what == "vfs") return vfs_command(rest);
 	else if (what == "stand-in" && a.size() == 2) build_stand_in(find_game(a[1]));
 	else if (what == "release") { if (int r = command({ "test" })) return r; release(); }
-	else if (what == "kit") {
+	else if (what == "console") {
 		auto neutrino = option("--neutrino");
-		if (a.size() < 2 || !neutrino) fail("irxme kit GAME --neutrino FOLDER [--mods FOLDER]");
-		const Entry &e = find_game(a[1]);
-		build_game(e);
-		make_kit(e, fs::absolute(*neutrino), option("--mods"), version_text());
+		if (!neutrino) fail("irxme console --neutrino FOLDER [--mods FOLDER] [--test]");
+		make_console(fs::absolute(*neutrino), option("--mods"), version_text(), std::ranges::contains(a, "--test"));
 	}
 	else if (what == "clean") { for (auto d : { "build", "dist", "release" }) fs::remove_all(root() / d); }
 	else {
@@ -136,8 +135,9 @@ static int command(const std::vector<std::string> &a)
 		    "irxme plugin FOLDER [--game GAME] [--out FOLDER]  build one plugin\n"
 		    "irxme check GAME ELF                     compare a game description with the executable\n"
 		    "irxme disc ...                           files on your disc image and in PAK archives\n"
+		    "irxme vfs ...                            the file a real console writes into\n"
 		    "irxme stand-in GAME                      test programs for PCSX2\n"
-		    "irxme kit GAME --neutrino FOLDER [--mods FOLDER]  files to test a real console\n"
+		    "irxme console --neutrino FOLDER [--mods FOLDER] [--test]  the package for a real console\n"
 		    "irxme release                            test everything, then write release/*.zip\n"
 		    "irxme clean");
 		return what.empty() ? 0 : 2;

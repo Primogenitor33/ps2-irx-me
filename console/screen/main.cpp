@@ -1,7 +1,7 @@
-// Hardware test. Checks every part of the SDK and the drive, and shows the result
-// on the TV before the game starts, because a console has no log to look at.
-// Afterwards it keeps reading from the drive while the game boots, and writes what
-// happened into the game's own "Checking memory card" message.
+// Optional module for a real console, which has no log window. Before the game starts, it shows
+// on the TV how loading the mods went ("log"), or checks every part of the SDK and the drive.
+// After a check it keeps reading from the drive while the game boots, and writes what happened
+// into the game's own "Checking memory card" message.
 #include <irxme.hpp>
 #include <ee.hpp>
 extern "C" {
@@ -39,7 +39,7 @@ static void show(int column, int row, const char *s, u32 ink)
 }
 static void result(bool ok, const char *what)
 {
-	printf("[hwtest] %s: %s\n", what, ok ? "ok" : "FAILED");
+	printf("[screen] %s: %s\n", what, ok ? "ok" : "FAILED");
 	show(0, line, ok ? "OK" : "FAILED", ok ? GREEN : RED);
 	show(8, line++, what, WHITE);
 	if (!ok) failed++;
@@ -73,7 +73,7 @@ static bool hooks()
 static bool native() { return hook_native(ee::redirected, ee::replacement, ee::original_native_slot) >= 0 && call(ee::call_redirected, 4) == 1009; }
 
 // ---- the drive ------------------------------------------------------------------------
-static u32 expected(u32 i) { return i * 0x9E3779B1u ^ i >> 7; }      // word i of large.bin, as tools/kit.cpp writes it
+static u32 expected(u32 i) { return i * 0x9E3779B1u ^ i >> 7; }      // word i of large.bin, as tools/console.cpp writes it
 static bool right(u32 position, int bytes)
 {
 	for (int i = 0; i < bytes / 4; i++) if (reinterpret_cast<u32 *>(buffer)[i] != expected(position / 4 + i)) return false;
@@ -123,6 +123,73 @@ static bool seeking()
 	return ok;
 }
 
+// Everything written goes into overlay.vfs, see docs/HARDWARE.md.
+static int create(const char *name) { return open(name, O_WRONLY | O_CREAT | O_TRUNC); }
+static bool writing(int &speed)
+{
+	constexpr int SIZE = 128 * 1024;
+	int fd = create("host:console/pattern.bin");
+	if (fd < 0) return false;
+	auto pattern = [](u32 from, int bytes) { for (int i = 0; i < bytes / 4; i++) reinterpret_cast<u32 *>(buffer)[i] = expected(from / 4 + i); };
+	bool ok = true;
+	u32 spent = 0, t;
+	for (int done = 0; ok && done < SIZE; done += BLOCK) {
+		pattern(done, BLOCK);
+		t = now();
+		ok = ::write(fd, buffer, BLOCK) == BLOCK;
+		spent += now() - t;
+	}
+	t = now();
+	ok = close(fd) >= 0 && ok;
+	spent += now() - t;
+	speed = spent ? SIZE / 1024 * 1000 / spent : 0;
+	if ((fd = open("host:console/pattern.bin", O_RDWR)) < 0) return false;            // a piece of it again, across blocks
+	pattern(400000, 5000);
+	ok = ok && lseek(fd, 30001, SEEK_SET) == 30001 && ::write(fd, buffer, 5000) == 5000;
+	ok = close(fd) >= 0 && ok;
+	if ((fd = open("host:Console\\Pattern.BIN", O_RDONLY)) < 0) return false;
+	ok = ok && lseek(fd, 0, SEEK_END) == SIZE && !lseek(fd, 0, SEEK_SET);
+	for (int done = 0; ok && done < SIZE; done += BLOCK) {
+		ok = ::read(fd, buffer, BLOCK) == BLOCK;
+		if (done == 16384) {
+			for (int i = 0; ok && i < BLOCK; i++) {
+				int at = done + i, inside = at - 30001;
+				u32 w = inside >= 0 && inside < 5000 ? expected((400000 + inside) / 4) : expected(at / 4);
+				ok = buffer[i] == static_cast<u8>(w >> (inside >= 0 && inside < 5000 ? inside & 3 : at & 3) * 8);
+			}
+		} else if (done != 32768) ok = ok && right(done, BLOCK);
+	}
+	close(fd);
+	return ok;
+}
+static bool changing()                                                // a file of the mods folder, then delete it, then a new one
+{
+	static const char name[] = "host:test/change.txt", text[] = "IRXME-KIT test file";
+	int fd = open(name, O_RDWR);
+	if (fd < 0) return false;
+	bool ok = ::write(fd, const_cast<char *>("CHANGED"), 7) == 7;
+	ok = close(fd) >= 0 && ok;
+	fd = open(name, O_RDONLY);
+	ok = ok && fd >= 0 && ::read(fd, buffer, 64) >= 19 && !memcmp(buffer, "CHANGEDIT test file", 19);
+	if (fd >= 0) close(fd);
+	ok = ok && remove(name) >= 0 && open(name, O_RDONLY) < 0;
+	fd = create(name);
+	ok = fd >= 0 && ::write(fd, const_cast<char *>(text), 19) == 19 && close(fd) >= 0 && ok;
+	return ok;
+}
+static int starts()                                                   // how often this ran, 0 if that can't be kept
+{
+	static const char name[] = "host:console/starts.txt";
+	char s[16] = "";
+	if (int fd = open(name, O_RDONLY); fd >= 0) { int n = ::read(fd, s, 15); close(fd); s[n > 0 ? n : 0] = 0; }
+	int count = strtol(s, nullptr, 10) + 1;
+	sprintf(s, "%d", count);
+	int fd = create(name), n = strlen(s);
+	if (fd < 0) return 0;
+	bool ok = ::write(fd, s, n) == n;
+	return close(fd) >= 0 && ok ? count : 0;
+}
+
 // ---- while the game runs ----------------------------------------------------------------
 static volatile int frames, modules, reads, bad;
 static void frame(void *) { frames = frames + 1; }
@@ -131,7 +198,7 @@ static void background(void *)
 {
 	static char one[40], two[40];
 	bool ours = memory_card_text && read_string(one, memory_card_text, sizeof(one)) > 0 && !strcmp(one, "Checking memory card (8MB)");
-	int fd = only_log ? -1 : open("host:test/large.bin", O_RDONLY);
+	int fd = open("host:test/large.bin", O_RDONLY);
 	for (int i = 0; i < 160; i++) {                                    // about 40 seconds
 		if (fd >= 0) {
 			int position = i % (LARGE / BLOCK) * BLOCK;
@@ -140,7 +207,6 @@ static void background(void *)
 		}
 		if (ours) {
 			sprintf(one, "IRXME: %d modules, %d frames", modules, frames);
-			if (only_log) strcpy(two, "mods are on"); else
 			sprintf(two, fd >= 0 ? "%d reads, %d errors" : "drive not readable", reads, bad);
 			irxme::write(memory_card_text, one, 32);
 			irxme::write(memory_card_text + 32, two, 32);
@@ -148,7 +214,7 @@ static void background(void *)
 		DelayThread(240000);
 	}
 	if (fd >= 0) close(fd);
-	printf("[hwtest] running: %d modules, %d frames, %d reads, %d errors\n", modules, frames, reads, bad);
+	printf("[screen] running: %d modules, %d frames, %d reads, %d errors\n", modules, frames, reads, bad);
 	ExitDeleteThread();
 }
 
@@ -167,6 +233,7 @@ static void show_log()
 			for (; n < room && p + n < e; n++) s[n] = p[n] >= 'a' && p[n] <= 'z' ? p[n] - 32 : p[n];
 			s[n] = 0;
 			show(first ? 0 : 2, line++, s, bad ? RED : WHITE);
+			failed += bad;
 			p += n;
 			first = false;
 		}
@@ -181,7 +248,7 @@ static void show_log()
 		sprintf(t, n < 0 ? "%s: NOT THERE" : "%s: %d BYTES", a_file, n);
 		show(0, line++, t, n < 0 ? RED : GREEN);
 	}
-	show(0, line++, "TAKE A PHOTO OF THIS SCREEN.", YELLOW);
+	if (failed) show(0, line++, "RED LINES ARE PROBLEMS.", YELLOW); else seconds = 5;
 	countdown();
 }
 
@@ -190,7 +257,7 @@ static void run()
 	char s[64], rom[20] = "?";
 	bool ok = install(ee::payload) == 0;
 	text_in_ee = alloc(128);
-	if (!ok || !text_in_ee || call(ee::screen_start, BLUE)) { printf("[hwtest] no screen\n"); return; }
+	if (!ok || !text_in_ee || call(ee::screen_start, BLUE)) { printf("[screen] no screen\n"); return; }
 	if (int fd = open("rom0:ROMVER", O_RDONLY); fd >= 0) { int n = ::read(fd, rom, 14); close(fd); rom[n > 0 ? n : 0] = 0; }
 	sprintf(s, "PS2-IRX-ME %s", version);
 	for (char *c = s; *c; c++) if (*c == '\n' || *c == '\r') *c = 0;
@@ -220,6 +287,13 @@ static void run()
 		sprintf(s, "READ 1 MB, %d KB/S", speed);
 		result(ok, s);
 		result(seeking(), "JUMP AROUND IN A FILE");
+		ok = writing(speed);
+		sprintf(s, "WRITE 128 KB, %d KB/S", speed);
+		result(ok, s);
+		result(changing(), "CHANGE AND DELETE A FILE");
+		int n = starts();
+		sprintf(s, n == 1 ? "KEEP IT: FIRST START, NOW TRY AGAIN" : "KEEP IT: START NUMBER %d", n);
+		result(n > 0, s);
 	}
 	line++;
 	sprintf(s, "MEMORY LEFT: IOP %d KB, LARGEST %d KB", (int)QueryTotalFreeMemSize() / 1024, (int)QueryMaxFreeMemSize() / 1024);
@@ -228,7 +302,7 @@ static void run()
 	if (failed) sprintf(s, "%d FAILED", failed); else strcpy(s, "ALL TESTS PASSED");
 	show(0, line++, s, failed ? RED : GREEN);
 	show(0, line++, "TAKE A PHOTO OF THIS SCREEN.", YELLOW);
-	printf("[hwtest] result: %d failed\n", failed);
+	printf("[screen] result: %d failed\n", failed);
 	countdown();
 }
 static void countdown()
@@ -241,7 +315,7 @@ static void countdown()
 	}
 	call(ee::screen_start, 0);                                         // leave a black picture
 
-	if (only_log && !memory_card_text) return;                         // nowhere to show anything later
+	if (only_log) return;
 	hook(game.any_module_load(), module);
 	on_frame(frame);
 	iop_thread_t t{};
@@ -249,7 +323,7 @@ static void countdown()
 	StartThread(CreateThread(&t), nullptr);
 }
 
-IRXME_PLUGIN("hwtest", 1, 0)
+IRXME_PLUGIN("screen", 1, 0)
 {
 	for (int i = 1; i < argc; i++) if (!strncmp(argv[i], "wait=", 5)) seconds = strtol(argv[i] + 5, nullptr, 10);
 		else if (!strncmp(argv[i], "file=", 5)) strncpy(a_file, argv[i] + 5, sizeof(a_file) - 1);          // argv is gone after this

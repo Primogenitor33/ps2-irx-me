@@ -401,7 +401,21 @@ static void ram_write_code(u32 to, const void *from, u32 bytes)
 	for (u32 i = 0; i < bytes; i++) ((volatile u8 *)to)[i] = ((const u8 *)from)[i];
 	flush_code();
 }
-static const RamApi ram_api{ ram_print, look_for, ram_write_code };
+/* The IOP finds the request by its address and fetches or stores the data itself. */
+static void ram_file(FileRequest *r)
+{
+	static u32 posted;
+	r->state = FILE_BUSY;
+	u32 st = irq_off();
+	const int problem = dead || !link_up() ? ERR_LINK : posted - iop_rd(MB(file_done)) >= FILE_REQUESTS ? ERR_FULL : 0;
+	if (!problem) {
+		iop_wr(MB(file) + posted % FILE_REQUESTS * 4, ptr(r));
+		iop_wr(MB(file_posted), ++posted);
+	}
+	irq_restore(st);
+	if (problem) { r->result = problem; r->state = FILE_DONE; }
+}
+static const RamApi ram_api{ ram_print, look_for, ram_write_code, ram_file };
 static RamInfo *ram_frames;
 
 static void do_relocate(u32 image, u32 list, u32 count)

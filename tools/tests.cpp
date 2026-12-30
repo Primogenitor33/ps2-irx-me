@@ -141,7 +141,7 @@ static void general_tests(Tests &t)
 		std::map<std::string, std::string> got;
 		for (auto &c : x.calls) if (c.name == "check") got[c.args[0]] = c.args[1];
 		auto hooked = std::ranges::find_if(x.calls, [](auto &c) { return c.name == "ta"; });
-		bool ok = good == plugins && !contains(x.log, "FAIL") && got["end"] == "1" && contains(x.log, "[ram] frames run") &&
+		bool ok = good == plugins && !contains(x.log, "FAIL") && got["end"] == "1" && contains(x.log, "[ram] frames run") && contains(x.log, "[ram] files: 0 wrong") &&
 			hooked != x.calls.end() && hooked->args[0] == std::to_string(1 + 500 * plugins);
 		if (g.code_loader) for (int i = 0; i < 3; i++) ok = ok && got["code" + std::to_string(i)] == std::to_string(5 + 2000 * plugins + i + 0x55);
 		return ok;

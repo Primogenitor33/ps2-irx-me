@@ -582,7 +582,7 @@ void build_tests(const Entry &e)
 	build_plugin(e, root() / "test/anyplug", b);
 	build_plugin(e, root() / "test/bigplug", b);
 	build_plugin(e, root() / "test/ramplug", b);
-	if (fs::path t = root() / "hwtest" / e.game.id; fs::exists(t)) build_plugin(e, t, b / "hwtest");   // only to see that it still compiles
+	if (fs::path t = root() / "console/screen"; e.real() && fs::exists(t)) build_plugin(e, t, b / "console");   // only to see that it still compiles
 	for (auto &other : all_games)                             // a plugin that must be refused
 		if (&other != &e) { build_plugin(other, root() / "plugins/template", b / "wrong"); break; }
 }

@@ -463,7 +463,12 @@ void Machine::iop_step(Thread &t)
 	else if (is("ioman", 4)) {
 		std::string p = text(a[0]);
 		if (!p.starts_with("host:")) fail("open: {}", p);
-		if (fs::is_regular_file(host_path(p))) { files[next_file] = { load(host_path(p)), 0 }; result = static_cast<u32>(next_file++); }
+		if (a[1] & 2) {                              // for writing
+			File f{ {}, 0, host_path(p) };
+			if (!fs::is_directory(f.save_to.parent_path())) result = static_cast<u32>(-2);
+			else { files[next_file] = f; result = static_cast<u32>(next_file++); }
+		}
+		else if (fs::is_regular_file(host_path(p))) { files[next_file] = { load(host_path(p)), 0, {} }; result = static_cast<u32>(next_file++); }
 		else result = static_cast<u32>(-2);
 	}
 	else if (is("ioman", 8)) {
@@ -471,7 +476,16 @@ void Machine::iop_step(Thread &t)
 		const std::size_t from = a[2] == 0 ? 0 : a[2] == 1 ? f.at : f.data.size();
 		result = static_cast<u32>(f.at = std::min(f.data.size(), from + a[1]));
 	}
-	else if (is("ioman", 5)) files.erase(static_cast<int>(a[0]));
+	else if (is("ioman", 5)) {
+		if (File &f = files.at(static_cast<int>(a[0])); !f.save_to.empty()) save(f.save_to, f.data);
+		files.erase(static_cast<int>(a[0]));
+	}
+	else if (is("ioman", 7)) {
+		File &f = files.at(static_cast<int>(a[0]));
+		f.data.insert(f.data.end(), memory(a[1]), memory(a[1]) + a[2]);
+		result = a[2];
+	}
+	else if (is("ioman", 11)) { std::error_code none; fs::create_directory(host_path(text(a[0])), none); }
 	else if (is("ioman", 6)) {
 		File &f = files.at(static_cast<int>(a[0]));
 		std::size_t size = std::min<std::size_t>(a[2], f.data.size() - f.at);

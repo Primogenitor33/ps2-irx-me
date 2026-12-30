@@ -21,10 +21,20 @@ struct RamRelocation {
 };
 struct RamRequest { unsigned int at, function, slot; };
 
+struct FileRequest {                               // stays in the plugin's memory until state is FILE_DONE
+	char name[64];                                 // below host:
+	unsigned int at, size;                         // where the data is or goes to, and how much at most
+	unsigned int saving;                           // 0 load, 1 save
+	volatile int result;                           // bytes, or a negative error
+	volatile unsigned int state;
+};
+enum FileState : unsigned int { FILE_IDLE, FILE_BUSY, FILE_DONE };
+
 struct RamApi {                                    // what the agent offers. Only ever add at the end
 	void (*print)(const char *format, const unsigned int *values, unsigned int count);
 	unsigned int (*find)(unsigned int from, unsigned int to, const void *pattern, unsigned int count);
 	void (*write_code)(unsigned int to, const void *from, unsigned int bytes);
+	void (*file)(FileRequest *);
 };
 constexpr unsigned int RAM_API = sizeof(RamApi) / sizeof(void *);
 

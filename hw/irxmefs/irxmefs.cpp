@@ -8,14 +8,20 @@
  * the device first, and passes a stand-in on to Neutrino. Both then share the
  * device through one semaphore.
  *
- * Read only. FAT32 and exFAT, MBR or no partition table, and the PS2's own hard
+ * FAT32 and exFAT, MBR or no partition table, and the PS2's own hard
  * disk format: APA partitions with PFS. There the folder is looked for in every
  * PFS partition, the first one that has it is used. The folder given with
  * root= is read once and kept as a list of name hashes, so that looking for a
  * file that isn't there costs no disk access.
+ *
+ * The drive's file system is only ever read. If the folder has a file "overlay.vfs",
+ * made with "irxme vfs create", it is laid over the folder: what is written, changed or
+ * deleted through host: goes in there (include/irxme/vfs.hpp), and what is in there is
+ * found first. The files underneath stay as they are.
  */
 #define IRXME_ANY_GAME
 #include <irxme.hpp>
+#include <irxme/vfs.hpp>
 extern "C" {
 #include <intrman.h>
 #include <ioman.h>
@@ -26,7 +32,8 @@ extern "C" {
 #include <bdm.h>
 }
 
-IRX_ID("irxmefs", 1, 0);
+inline void *operator new(__SIZE_TYPE__, void *p) { return p; }
+IRX_ID("irxmefs", 1, 1);
 
 constexpr int MAX_FILES = 1024, MAX_OPEN = 8, MAX_DEPTH = 8;
 constexpr u32 CHUNK = 32;            // sectors per transfer, so the game gets its turn
@@ -34,7 +41,7 @@ constexpr u32 CHUNK = 32;            // sectors per transfer, so the game gets i
 struct Ent { u32 hash, clus, size, contig; };
 static Ent *ents;
 static int n_ents, clash, state;     /* state: 0 not read yet, 1 ready, -1 failed */
-static char root[64] = "/";
+static char root[128] = "/", drive_name[8], partition[33];   /* the last two: any, unless given */
 
 /* ---- the device, shared with Neutrino ----------------------------------- */
 static struct block_device *real, proxy;
@@ -58,7 +65,7 @@ static int p_stop(struct block_device *bd) { int r = 0; (void)bd; WaitSema(io_se
 
 static void on_connect(struct block_device *bd)
 {
-	if (real || bd->parNr) { next_connect(bd); return; }
+	if (real || bd->parNr || (drive_name[0] && strncmp(bd->name, drive_name, strlen(drive_name)))) { next_connect(bd); return; }
 	proxy = *bd;
 	proxy.read = p_read; proxy.write = p_write; proxy.flush = p_flush; proxy.stop = p_stop;
 	real = bd;
@@ -79,6 +86,7 @@ static u8 sec_buf[512] __attribute__((aligned(16)));
 static u32 sec_no = 0xFFFFFFFF;
 
 static int rd(u32 lba, void *buf, int n) { return proxy.read(&proxy, lba, buf, n) == n ? 0 : -1; }
+static int wr(u32 lba, const void *buf, int n) { return proxy.write(&proxy, lba, buf, n) == n ? 0 : -1; }
 static u8 *cached(u32 lba)
 {
 	if (lba == sec_no) return sec_buf;
@@ -155,6 +163,7 @@ static int next_pfs(void)
 		if (!b || memcmp(b + 4, "APA", 4)) { apa_next = 0xFFFFFFFF; return 0; }
 		apa_next = u32at(b + 8) ? u32at(b + 8) : 0xFFFFFFFF;      /* the last one points to the first */
 		if (u16at(b + 72) != 0x0100 || (u16at(b + 74) & 1)) continue;
+		if (partition[0] && strncmp((char *)b + 16, partition, 32)) continue;
 		parts[0] = u32at(b + 64);
 		n_parts = u32at(b + 76) + 1;
 		if (n_parts > MAX_PARTS) continue;
@@ -247,7 +256,7 @@ static u8 *dir_next(Dir *d)
 }
 /* One entry with its long name. name gets low bytes only; other characters
  * become '?', which no host: path contains. */
-struct Item { char name[256]; u32 clus, size, contig; int is_dir; };
+struct Item { char name[256]; u32 clus, size, contig, filled; int is_dir; };
 static int pfs_item(Dir *d, Item *it)
 {
 	u32 lba, run, length, inode, sub, n;
@@ -288,6 +297,7 @@ static int dir_item(Dir *d, Item *it)
 			if (!e || e[0] != 0xC0) continue;
 			it->contig = (e[1] >> 1) & 1; len = e[3];
 			it->clus = u32at(e + 20); it->size = u32at(e + 28) ? 0 : u32at(e + 24);   /* over 4 GB: not for us */
+			it->filled = u32at(e + 8);
 			for (n = 0, more--; more > 0; more--) {
 				e = dir_next(d);
 				if (!e) return 0;
@@ -322,6 +332,8 @@ static int dir_item(Dir *d, Item *it)
 static Item item;
 static Dir stack[MAX_DEPTH];
 static u32 hashes[MAX_DEPTH];
+constexpr char overlay_name[] = "overlay.vfs";
+static int half_empty;                   /* exFAT knows that not all of the container was ever written */
 static int walk(u32 clus, u32 contig, u32 size, Ent *out)
 {
 	int sp = 0, n = 0, i;
@@ -337,6 +349,7 @@ static int walk(u32 clus, u32 contig, u32 size, Ent *out)
 			continue;
 		}
 		if (n == MAX_FILES) return n;
+		if (exfat && !pfs && item.filled < item.size && h == hash_path(overlay_name)) half_empty = 1;
 		if (out) {
 			for (i = 0; i < n; i++) if (out[i].hash == h) clash = 1;
 			out[n].hash = h; out[n].clus = item.clus; out[n].size = item.size; out[n].contig = item.contig;
@@ -379,6 +392,136 @@ static int find_root(u32 *clus, u32 *contig, u32 *size)
 	}
 	return 1;
 }
+
+/* ---- open files ------------------------------------------------------- */
+using irxme::vfs::File;
+struct Fd { Ent *e; File *file; u32 pos, clus, idx, run; bool used, writing, append, changed; };
+static Fd fds[MAX_OPEN];
+static u8 bounce[512] __attribute__((aligned(16)));
+
+/* What belongs to a file of the drive: its cluster number idx, */
+static u32 locate(Fd *f, u32 idx)
+{
+	if (pfs) {                               /* clus: where the piece from idx on begins, run: its length */
+		if (idx < f->idx || idx - f->idx >= f->run) { f->clus = pfs_zone(f->e->clus, idx, &f->run); f->idx = idx; if (!f->clus) f->run = 0; }
+		return f->clus ? f->clus + (idx - f->idx) * spc : 0;
+	}
+	if (f->e->contig) return f->e->clus + idx;
+	if (idx < f->idx || !f->clus) { f->clus = f->e->clus; f->idx = 0; }
+	while (f->idx < idx) { f->clus = next_clus(f->clus); if (!f->clus) return 0; f->idx++; }
+	return f->clus;
+}
+/* and where its sector sec is. Returns how many follow in a row, want at most, 0 if there is none. */
+static u32 place(Fd *f, u32 sec, u32 want, u32 *lba)
+{
+	u32 c = locate(f, sec / spc), in = sec % spc, n = want;
+	if (!c) return 0;
+	*lba = clus_lba(c) + in;
+	if (n > CHUNK) n = CHUNK;
+	if (pfs) { c = (f->run - (sec / spc - f->idx)) * spc - in; if (n > c) n = c; }
+	else if (!f->e->contig && n > spc - in) n = spc - in;
+	return n;
+}
+static int read_below(Fd *f, u8 *dst, int len)
+{
+	int done = 0;
+	if (f->pos >= f->e->size) return 0;
+	if ((u32)len > f->e->size - f->pos) len = f->e->size - f->pos;
+	while (done < len) {
+		u32 off = f->pos & 511, lba, n;
+		if (!off && len - done >= 512 && !((u32)(dst + done) & 3)) {
+			n = place(f, f->pos >> 9, (len - done) >> 9, &lba);
+			if (!n || rd(lba, dst + done, n)) break;
+			n <<= 9;
+		} else {
+			if (!place(f, f->pos >> 9, 1, &lba) || rd(lba, bounce, 1)) break;
+			n = 512 - off;
+			if (n > (u32)(len - done)) n = len - done;
+			memcpy(dst + done, bounce + off, n);
+		}
+		done += n; f->pos += n;
+	}
+	return done || !len ? done : -5;
+}
+
+/* ---- the container laid over the folder ----------------------------------- */
+struct Drive {                           /* its sectors, wherever they are on the drive */
+	Fd at;
+	bool move(u32 sec, u8 *p, u32 n, bool writing)
+	{
+		for (u32 lba, k; n; n -= k, sec += k, p += k * 512) {
+			if (sec + n > at.e->size / 512 || !(k = place(&at, sec, n, &lba))) return false;
+			if (writing ? wr(lba, p, k) : rd(lba, p, k)) return false;
+		}
+		return true;
+	}
+	bool read(u32 sec, void *p, u32 n) { return move(sec, (u8 *)p, n, false); }
+	bool write(u32 sec, const void *p, u32 n) { return move(sec, (u8 *)p, n, true); }
+	bool flush() { proxy.flush(&proxy); return real != 0; }
+};
+static Drive drive;
+struct Overlay {
+	irxme::vfs::Table table;
+	irxme::vfs::Vfs<Drive> fs;
+};
+static Overlay *over;
+static bool empty;                       /* nothing in it yet: no memory is spent on it until something is written */
+static Ent *below(const char *name)
+{
+	u32 h = hash_path(name);
+	for (int i = 0; i < n_ents; i++) if (ents[i].hash == h) return &ents[i];
+	return 0;
+}
+static void open_overlay(void)
+{
+	int st;
+	empty = false;
+	CpuSuspendIntr(&st);
+	Overlay *o = (Overlay *)AllocSysMemory(0, sizeof(Overlay), 0);
+	CpuResumeIntr(st);
+	if (!o) { printf("[irxmefs] no memory for %s\n", overlay_name); return; }
+	new (&o->fs) irxme::vfs::Vfs<Drive>{ drive, o->table };
+	st = o->fs.mount(drive.at.e->size / 512);
+	if (!st) { over = o; return; }
+	printf("[irxmefs] %s can't be used (%d), make a new one\n", overlay_name, st);
+	CpuSuspendIntr(&st); FreeSysMemory(o); CpuResumeIntr(st);
+}
+static bool can_write(void) { if (empty) open_overlay(); return over != 0; }
+static void start_overlay(void)
+{
+	Ent *e = below(overlay_name);
+	u32 sec = 0, lba, n;
+	int st;
+	if (!e) return;
+	drive.at.e = e;
+	while (sec < e->size / 512 && (n = place(&drive.at, sec, CHUNK, &lba))) sec += n;
+	if (half_empty || sec < e->size / 512) { printf("[irxmefs] %s was not copied completely, nothing can be written\n", overlay_name); return; }
+	open_overlay();
+	if (!over) return;
+	printf("[irxmefs] changes go to %s, %d KB free\n", overlay_name, (int)(over->fs.room() / 1024));
+	for (auto &f : over->table.files) if (f.flags) return;
+	empty = true;
+	CpuSuspendIntr(&st); FreeSysMemory(over); CpuResumeIntr(st);
+	over = 0;
+}
+/* This file is about to go away. Who still has it open sees an empty one. */
+static void detach(const File *file, const Fd *except)
+{
+	for (auto &f : fds) if (f.used && file && f.file == file && &f != except) f.file = 0;
+}
+static int copy_up(Ent *e, File *to)
+{
+	static Fd from;
+	int n, r;
+	from = {}; from.e = e;
+	while ((n = read_below(&from, bounce, sizeof(bounce))) > 0) {
+		r = over->fs.write(*to, to->size, bounce, n);
+		if (r != n) return r < 0 ? r : irxme::vfs::FULL;
+	}
+	return n < 0 ? n : to->size == e->size ? 0 : -5;
+}
+
+/* ---- the "host" device --------------------------------------------------- */
 static int fs_start(void)
 {
 	u32 clus, contig = 0, size = 0;
@@ -400,97 +543,118 @@ static int fs_start(void)
 		n_ents = walk(clus, contig, size, ents);
 		if (!pfs) check_chains();
 	}
+	start_overlay();
 	printf("[irxmefs] %s%d %s, host: is %s, %d files%s%s\n", real->name, real->devNr, pfs ? "PFS" : exfat ? "exFAT" : "FAT32", root, n_ents,
 	       n == MAX_FILES ? " (limit reached, some are missing)" : "", clash ? " (two names clash!)" : "");
 	return 1;
 }
 
 /* ---- the "host" device --------------------------------------------------- */
-static struct Fd { Ent *e; u32 pos, clus, idx, run; } fds[MAX_OPEN];
-static u8 bounce[512] __attribute__((aligned(16)));
-
-static u32 locate(struct Fd *f, u32 idx)
+static int open_file(const char *name, int flags, Fd *f)
 {
-	if (pfs) {                               /* clus: where the piece from idx on begins, run: its length */
-		if (idx < f->idx || idx - f->idx >= f->run) { f->clus = pfs_zone(f->e->clus, idx, &f->run); f->idx = idx; if (!f->clus) f->run = 0; }
-		return f->clus ? f->clus + (idx - f->idx) * spc : 0;
-	}
-	if (f->e->contig) return f->e->clus + idx;
-	if (idx < f->idx || !f->clus) { f->clus = f->e->clus; f->idx = 0; }
-	while (f->idx < idx) { f->clus = next_clus(f->clus); if (!f->clus) return 0; f->idx++; }
-	return f->clus;
-}
-static int do_read(struct Fd *f, u8 *dst, int len)
-{
-	int done = 0;
-	if (len < 0) return -22;
-	if (f->pos >= f->e->size) return 0;
-	if ((u32)len > f->e->size - f->pos) len = f->e->size - f->pos;
-	while (done < len) {
-		u32 sec = f->pos >> 9, off = f->pos & 511, in = sec % spc, c, lba, n;
-		c = locate(f, sec / spc);
-		if (!c) break;
-		lba = clus_lba(c) + in;
-		if (!off && len - done >= 512 && !((u32)(dst + done) & 3)) {
-			n = (len - done) >> 9;
-			if (n > CHUNK) n = CHUNK;
-			if (pfs) { c = (f->run - (sec / spc - f->idx)) * spc - in; if (n > c) n = c; }
-			else if (!f->e->contig && n > spc - in) n = spc - in;
-			if (rd(lba, dst + done, n)) break;
-			n <<= 9;
-		} else {
-			if (rd(lba, bounce, 1)) break;
-			n = 512 - off;
-			if (n > (u32)(len - done)) n = len - done;
-			memcpy(dst + done, bounce + off, n);
-		}
-		done += n; f->pos += n;
-	}
-	return done || !len ? done : -5;
+	File *file = over ? over->fs.find(name) : 0;
+	Ent *e = file ? 0 : below(name);
+	int r;
+	if (file && file->flags & irxme::vfs::HIDDEN) file = 0;
+	if (e && e == drive.at.e) return -13;
+	*f = {};
+	f->e = e; f->file = file;
+	if (!(flags & 2)) return flags & (O_CREAT | O_TRUNC) ? -22 : file || e ? 0 : -2;
+	if (!can_write()) return -30;
+	if (!file && !e && !(flags & O_CREAT)) return -2;
+	if ((file || e) && (flags & O_CREAT) && (flags & O_EXCL)) return -17;
+	f->writing = true; f->append = flags & O_APPEND;
+	if (file && !(flags & O_TRUNC)) return over->fs.usable ? 0 : -30;
+	if ((r = over->fs.create(name, file))) return r;
+	if (e && !(flags & O_TRUNC) && (r = copy_up(e, file))) { over->fs.drop(*file); return r; }
+	f->e = 0; f->file = file; f->changed = true;
+	return 0;
 }
 static int h_open(iop_file_t *f, const char *name, int flags)
 {
-	u32 h = hash_path(name);
-	int i, k, r = -2;
-	if (flags & (O_WRONLY | O_CREAT | O_TRUNC)) return -30;
+	int r = -24;
 	WaitSema(fs_sema);
 	if (!state) state = fs_start();
-	for (i = 0; i < n_ents; i++) {
-		if (ents[i].hash != h) continue;
-		for (k = 0, r = -24; k < MAX_OPEN; k++)
-			if (!fds[k].e) {
-				fds[k].e = &ents[i]; fds[k].pos = fds[k].clus = fds[k].idx = fds[k].run = 0;
-				f->privdata = &fds[k]; r = 0;
-				break;
-			}
+	for (auto &x : fds) {
+		if (x.used) continue;
+		r = open_file(name, flags, &x);
+		x.used = !r;
+		f->privdata = &x;
 		break;
 	}
 	SignalSema(fs_sema);
 	return r;
 }
-static int h_close(iop_file_t *f) { ((Fd *)f->privdata)->e = 0; return 0; }
+static int h_close(iop_file_t *f)
+{
+	Fd *x = (Fd *)f->privdata;
+	int r = 0;
+	WaitSema(fs_sema);
+	if (x->writing && x->file && x->changed) {
+		if (File *old = over->fs.find(x->file->name); old != x->file) detach(old, x);
+		r = over->fs.finish(*x->file);
+	}
+	x->used = false;
+	SignalSema(fs_sema);
+	return r;
+}
 static int h_read(iop_file_t *f, void *p, int n)
 {
-	int r;
+	Fd *x = (Fd *)f->privdata;
+	int r = 0;
+	if (n < 0) return -22;
 	WaitSema(fs_sema);
-	r = do_read((Fd *)f->privdata, (u8 *)p, n);
+	if (x->file) { r = over->fs.read(*x->file, x->pos, p, n); if (r > 0) x->pos += r; }
+	else if (x->e) r = read_below(x, (u8 *)p, n);
+	SignalSema(fs_sema);
+	return r;
+}
+static int h_write(iop_file_t *f, void *p, int n)
+{
+	Fd *x = (Fd *)f->privdata;
+	int r = -9;
+	if (n < 0) return -22;
+	WaitSema(fs_sema);
+	if (x->writing && x->file) {
+		if (x->append || x->pos > x->file->size) x->pos = x->file->size;
+		r = over->fs.write(*x->file, x->pos, p, n);
+		x->changed = true;
+		if (r > 0) x->pos += r;
+	}
 	SignalSema(fs_sema);
 	return r;
 }
 static int h_lseek(iop_file_t *f, int off, int whence)
 {
 	Fd *x = (Fd *)f->privdata;
-	int p = whence == 0 ? off : whence == 1 ? (int)x->pos + off : (int)x->e->size + off;
+	u32 size = x->file ? x->file->size : x->e ? x->e->size : 0;
+	int p = whence == 0 ? off : whence == 1 ? (int)x->pos + off : (int)size + off;
 	if (p < 0) return -22;
-	if ((u32)p > x->e->size) p = x->e->size;
+	if ((u32)p > size) p = size;
 	x->pos = p;
 	return p;
 }
+static int h_remove(iop_file_t *f, const char *name)
+{
+	int r = -30;
+	(void)f;
+	WaitSema(fs_sema);
+	if (!state) state = fs_start();
+	if (can_write()) {
+		Ent *e = below(name);
+		if (e && e == drive.at.e) r = -13;
+		else { detach(over->fs.find(name), 0); r = over->fs.remove(name, e); }
+	}
+	SignalSema(fs_sema);
+	return r;
+}
+/* Folders exist as soon as a file is in them. */
+static int h_mkdir(iop_file_t *f, const char *name) { (void)f; (void)name; return over || empty ? 0 : -30; }
 template <int Result, class... A> static int always(A...) { return Result; }
 static iop_device_ops_t ops = {
 	.init = always<0>, .deinit = always<0>, .format = always<-48>, .open = h_open, .close = h_close, .read = h_read,
-	.write = always<-48>, .lseek = h_lseek, .ioctl = always<-48>, .remove = always<-48>, .mkdir = always<-48>,
-	.rmdir = always<-48>, .dopen = always<-48>, .dclose = always<-48>, .dread = always<-48>, .getstat = always<-48>,
+	.write = h_write, .lseek = h_lseek, .ioctl = always<-48>, .remove = h_remove, .mkdir = h_mkdir,
+	.rmdir = h_mkdir, .dopen = always<-48>, .dclose = always<-48>, .dread = always<-48>, .getstat = always<-48>,
 	.chstat = always<-48> };
 static iop_device_t dev = { "host", IOP_DT_FS, 1, "Files next to the game", &ops };
 
@@ -510,7 +674,9 @@ extern "C" int _start(int argc, char *argv[])
 	u32 *lib = find_library("bdm\0\0\0\0\0");
 	int i, st;
 	for (i = 1; i < argc; i++)
-		if (!strncmp(argv[i], "root=", 5) && strlen(argv[i]) < sizeof(root) + 5) strcpy(root, argv[i] + 5);
+		if (!strncmp(argv[i], "root=", 5)) strncpy(root, argv[i] + 5, sizeof(root) - 1);
+		else if (!strncmp(argv[i], "drive=", 6)) strncpy(drive_name, argv[i] + 6, sizeof(drive_name) - 1);
+		else if (!strncmp(argv[i], "partition=", 10)) strncpy(partition, argv[i] + 10, sizeof(partition) - 1);
 	if (!lib) { printf("[irxmefs] Neutrino's storage driver isn't loaded, check the load order\n"); return MODULE_NO_RESIDENT_END; }
 	s.attr = 1; s.option = 0; s.initial = 1; s.max = 1;
 	io_sema = CreateSema(&s);

@@ -493,6 +493,57 @@ static void report()
 		dropped = mbox.dropped;
 	}
 }
+/* ---- files for plugins in main RAM ------------------------------------- */
+// The data goes through buf in small pieces. Nothing here takes memory before the first request.
+static int move_file(const FileRequest &r)
+{
+	char p[sizeof(r.name) + 8] = "host:";
+	u32 done = 0;
+	int fd, n = 0;
+	strcat(p, r.name);
+	if (r.saving) for (char *c = p + 5; *c; c++) if (*c == '/' && c > p + 5) { *c = 0; mkdir(p); *c = '/'; }   // PCSX2 needs the folder
+	fd = open(p, r.saving ? O_WRONLY | O_CREAT | O_TRUNC : O_RDONLY);
+	if (fd < 0) return fd;
+	while (done < r.size) {
+		const u32 part = r.size - done < TEXT_SIZE ? r.size - done : TEXT_SIZE;
+		if (r.saving) {
+			if ((n = irxme::read(buf, r.at + done, part)) < 0) break;
+			n = ::write(fd, buf, part);
+			if (n >= 0 && n < (int)part) n = -28;
+		} else {
+			n = ::read(fd, buf, part);
+			if (n > 0) if (int e = irxme::write(r.at + done, buf, n); e < 0) n = e;
+		}
+		if (n <= 0) break;
+		done += n;
+	}
+	int closed = close(fd);
+	return n < 0 ? n : r.saving && closed < 0 ? closed : done;
+}
+static void file_worker(void *)
+{
+	FileRequest r;
+	for (;;) {
+		while (mbox.file_done != mbox.file_posted) {
+			const u32 at = mbox.file[mbox.file_done % FILE_REQUESTS];
+			int answer[2] = { ERR_FAULT, FILE_DONE };
+			if (irxme::read(&r, at, sizeof(r)) >= 0) { r.name[sizeof(r.name) - 1] = 0; answer[0] = move_file(r); }
+			irxme::write(at + __builtin_offsetof(FileRequest, result), answer, sizeof(answer));
+			mbox.file_done = mbox.file_done + 1;
+		}
+		SleepThread();
+	}
+}
+static int spawn(void (*fn)(void *), int stack, int prio, void *arg);
+static void look_for_files()
+{
+	static int thread;
+	static u32 seen;
+	if (mbox.file_posted == seen || !mbox.boot_done) return;     // buf is in use until then
+	if (thread <= 0) thread = spawn(file_worker, 0x1000, PRIORITY + 2, 0);
+	else WakeupThread(thread);
+	if (thread > 0) seen = mbox.file_posted;                       // no memory: try again, the game may free some
+}
 static void dispatcher(void *arg)
 {
 	u32 seen[CHANNELS];
@@ -505,6 +556,7 @@ static void dispatcher(void *arg)
 				WakeupThread(worker_tid[i]);
 			}
 		report();
+		look_for_files();
 		if (mbox.dead) { int k; CpuSuspendIntr(&k); for (i = 0; i < (int)sizeof(mbox) / 4; i++) ((u32 *)&snap)[i] = ((volatile u32 *)&mbox)[i]; CpuResumeIntr(k); post_mortem(); ExitDeleteThread(); }
 		DelayThread(POLL_US);
 	}

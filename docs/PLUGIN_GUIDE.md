@@ -177,7 +177,7 @@ can be mixed. List `.ram` plugins **after** older mods that write their code to 
 place for a `.ram`, and it can only see what is loaded already.
 
 It runs on the EE, so game memory is yours to use directly: `IRXME_VARIABLE(int, 0x0077F494) = 5;`. The rules of the
-next section apply too. What it can't do: open files, start IOP threads, or use the IOP side of the SDK. Those need
+next section apply too. It can [load and save files](API.md#plugins-in-main-ram). What it can't do: start IOP threads, or use the IOP side of the SDK. Those need
 an `.irx`. All functions are in the [API reference](API.md#plugins-in-main-ram).
 
 ## EE code
@@ -236,7 +236,9 @@ and its IOP memory freed; the EE code stays.
 The language is all there: templates, lambdas without captures as callbacks, `constexpr`,
 `if constexpr`, structured bindings, `#embed`. The standard library is not, neither are exceptions,
 RTTI and `new`. PS2SDK's C headers work, inside `extern "C" { }`. The common ones are `sysclib.h`
-(strings, memory), `ioman.h` (files) and `thbase.h` (threads). For files on `host:`, use `ioman`, not
+(strings, memory), `ioman.h` (files) and `thbase.h` (threads). `host:` can also be written: `open("host:mymod/settings.bin", O_WRONLY | O_CREAT | O_TRUNC)`. On a console the mods folder needs an
+[`overlay.vfs`](HARDWARE.md#writing-files) for that, otherwise `open` returns an error. In PCSX2 the folder has to exist, so call `mkdir`
+first. Check what `close` returns: only then the file is saved. For files on `host:`, use `ioman`, not
 `iomanX`.
 
 Global variables that need a constructor at start-up stop the build, because nothing would run it.

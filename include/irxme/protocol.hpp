@@ -15,6 +15,7 @@ constexpr unsigned int HOOK_SIZE = 112;           // of a hook on the EE
 constexpr unsigned int SLOT_SIZE = 4096;          // of a hooked call in progress
 constexpr int FIRST_SLOTS = 8, SLOTS_PER_PART = 4;
 constexpr int MAX_PATTERN = 32;
+constexpr int FILE_REQUESTS = 8;                  // from plugins in main RAM, waiting at the same time
 
 enum HookFlag : unsigned int {
 	HOOK_PRE = 1,                                 // callback before the original function
@@ -80,6 +81,8 @@ struct Mailbox {
 	volatile unsigned int dropped;                // EE : events lost (all channels busy)
 	volatile unsigned int alive;                  // EE : agent runs, plugins may start
 	volatile unsigned int missed;                 // EE : hooked calls that ran without callbacks, no slot was free
+	volatile unsigned int file_posted, file_done; // EE, IOP: counters
+	volatile unsigned int file[FILE_REQUESTS];    // EE : addresses of FileRequest
 	Channel ch[CHANNELS];
 };
 

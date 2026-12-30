@@ -103,7 +103,7 @@ private:
 	u32 interrupts_on = 0;
 	std::map<std::string, u32> libraries;
 	std::unordered_map<u32, Import> imports;
-	struct File { Bytes data; std::size_t at; };
+	struct File { Bytes data; std::size_t at; fs::path save_to; };
 	std::map<int, File> files;
 	struct Block { u32 before, end; bool freed; };
 	std::map<u32, Block> blocks;                // from AllocSysMemory

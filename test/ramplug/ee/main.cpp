@@ -51,7 +51,36 @@ IRXME_RAM_PLUGIN("ramplug")
 	print("[ram] %s %d %u %x %08x %c%% %5d\n", "text", -12, 12, 0xBEEF, 0xBEEF, 'z', 34);
 	print("[ram] start: %d checks, %d bad\n", checks, bad);
 }
-IRXME_EVERY_FRAME { if (++frames == 3) print("[ram] frames run\n"); }
+static File file;
+static u8 saved[3001], loaded[3100];
+static int step, wrong;
+IRXME_EVERY_FRAME
+{
+	if (++frames == 3) print("[ram] frames run\n");
+	if (file.busy()) return;
+	switch (step++) {
+	case 0:
+		for (int i = 0; i < 3001; i++) saved[i] = i * 7 + (i >> 8);
+		file.save("saves/ram/test.bin", saved, sizeof(saved));
+		break;
+	case 1:
+		wrong += file.result != 3001;
+		file.load("saves/ram/test.bin", loaded, sizeof(loaded));
+		break;
+	case 2:
+		wrong += file.result != 3001;
+		for (int i = 0; i < 3001; i++) wrong += loaded[i] != saved[i];
+		file.load("saves/ram/test.bin", loaded, 5);
+		break;
+	case 3:
+		wrong += file.result != 5;
+		file.load("saves/not there.bin", loaded, sizeof(loaded));
+		break;
+	case 4:
+		wrong += file.result >= 0;
+		print("[ram] files: %d wrong\n", wrong);
+	}
+}
 IRXME_CODE_CHANGE
 {
 	static const Pattern code[] = { { 0x24820000, 0xFFFF0000 }, { 0x24420055 }, { 0x03E00008 } };

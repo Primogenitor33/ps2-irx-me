@@ -31,8 +31,8 @@ std::string align_stack(const std::string &assembly, const std::string &file);
 Bytes wad_unpack(std::span<const u8>);
 Bytes wad_pack(std::span<const u8>);
 
-// ---- kit.cpp
-void make_kit(const Entry &, const fs::path &neutrino, const std::optional<std::string> &mods, const std::string &version);
+// ---- console.cpp
+void make_console(const fs::path &neutrino, const std::optional<std::string> &mods, const std::string &version, bool with_test);
 
 // ---- patches.cpp
 std::string make_pnach(const irxme::Game &, const Elf &loader, u32 trigger, std::string_view title, std::string_view description);
@@ -42,6 +42,11 @@ bool check_game(const irxme::Game &, const fs::path &elf);
 
 // ---- disc.cpp
 int disc_command(std::span<const std::string> arguments);
+
+// ---- vfs.cpp
+int vfs_command(std::span<const std::string> arguments);
+void make_overlay(const fs::path &, u32 kilobytes);
+bool test_vfs();
 
 // ---- tests.cpp
 bool run_tests(const Entry &, const std::optional<fs::path> &reference, bool verbose);

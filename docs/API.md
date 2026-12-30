@@ -170,6 +170,9 @@ there as well, except `IRXME_EE_SLOT`, `IRXME_EE_ADDRESS`, `IRXME_EXPORT` and `I
 | `print(format, ...)` | To the log. `%d %u %x %c %s`, with a width such as `%08x`. No floats |
 | `find(from, to, pattern)` | As above |
 | `write_code(addr, words)` | Change the game's instructions |
+| `File f; f.save("mymod/a.bin", &data, bytes)` | Write a file next to the game, or into the [`overlay.vfs`](HARDWARE.md#writing-files) of a console. Folders are made as needed. The game goes on meanwhile |
+| `f.load("mymod/a.bin", &data, room)` | The same for reading |
+| `f.busy()`, `f.result` | Until `busy()` is false, `f` and the data must stay where they are. Then `result` is the number of bytes, or negative. Nothing is read or written before the game has started, so ask in a later frame |
 | `argument(n)`, `argument(n, otherwise)` | Word `n` after the file name in `plugins.txt`, as text or as a number |
 
 A hook that can't be placed is reported in the log. Hooks can't be removed again.
