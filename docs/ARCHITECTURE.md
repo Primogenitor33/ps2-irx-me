@@ -9,9 +9,8 @@ IOP        plugins     your code
 
 ## Per game, and not
 
-`games/<id>/game.toml` holds everything the shared code needs to know about a game.
-`tools/game.py` turns it into `irxme_game.h` and `game.mk`; the loader, core and plugins are
-compiled against those. The core contains EE code linked at a fixed address, so **there is one
+`games/<id>/game.hpp` holds everything the shared code needs to know about a game, as a `constexpr`
+object. The loader, core, plugins and build tool all use that same object. The core contains EE code linked at a fixed address, so **there is one
 core per game**. Nothing outside `games/` may contain a game address; `games/_synthetic` exists to
 catch that.
 
@@ -37,13 +36,13 @@ The pnach makes the game leave a range alone, usually by raising the start of it
 |---|---|
 | `0` | Loader, 768 bytes |
 | `0x300` | Agent, hook slots, its stack: 140 KB |
-| `0x23300` | Plugins (`irxme_alloc`, `irxme_reserve`), up to the end |
+| `0x23300` | Plugins (`alloc`, `reserve`), up to the end |
 
 In Persona 3 FES the range is `009ACD00`-`00AACC80`, as in the original HostFS pnach.
 
 ## Mailbox
 
-The two processors talk through a structure in IOP RAM (`include/irxme_shared.h`), which the EE
+The two processors talk through a structure in IOP RAM (`include/irxme/protocol.hpp`), which the EE
 can reach directly in kernel mode. The game's SIF RPC and command channels are not used.
 Channel 0 belongs to the agent thread, channels 1 to 4 to hooks.
 
@@ -69,3 +68,16 @@ little to spare.
 If the EE waits 10 s without any request, it declares the link dead: hooks pass straight
 through, and the core prints the state of every channel. The same happens if the mailbox
 disappears because the IOP was reset.
+
+## Building
+
+`tools/` is one program, `irxme`. It runs the ps2dev compilers and does what they can't:
+
+- It writes the table of imported functions an IRX needs, from the functions the plugin really
+  uses and PS2SDK's headers.
+- It corrects the compiler's stack frames in EE code to multiples of 16 (`tools/build.cpp`).
+- It turns the loader into a pnach and into codes for Neutrino (`tools/patches.cpp`).
+- It contains the simulator and the tests.
+
+Assembly is left only where C++ can't express something: register saving, stack switching and
+kernel mode. It is inside the `.cpp` files.

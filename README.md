@@ -31,20 +31,25 @@ explains how.
 
 ## A taste
 
-```c
-static void before_load(IrxmeCtx *ctx)
+```cpp
+#include <irxme.hpp>
+using namespace irxme;
+
+static void before_load(Context &ctx)
 {
 	char name[128];
-	if (irxme_read_str(name, ctx->r[IRXME_A0], sizeof(name)) > 0)
+	if (read_string(name, ctx.r[A0], sizeof(name)) > 0)
 		printf("the game loads %s\n", name);
 }
 
-int _start(int argc, char *argv[])
+IRXME_PLUGIN("taste", 1, 0)
 {
-	irxme_hook(IRXME_LOAD_MODULE_HOOK, before_load, NULL, NULL);
+	hook(game.load_module_hook, before_load);
 	return MODULE_RESIDENT_END;
 }
 ```
+
+Everything is C++23: the loader, the SDK, the plugins, the build tool and the tests.
 
 ## Status
 

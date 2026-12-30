@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.10.0
+
+- **Everything is C++23 now**: loader, core, SDK, plugins, build tool, simulator and tests. Before it was
+  C, assembly, Python, Make, shell, linker scripts and TOML.
+- **Plugins already built with 0.9.x keep working.** They only have to be ported to be built again.
+- **Plugin source has to be ported.** `irxme.h` is now `irxme.hpp`, `irxme_ee.h` and `irxme_ee.inc` are now
+  `irxme_ee.hpp`, and the plugin guide shows the new form. The last version for C is 0.9.1.
+- Plugins need no Makefile and no `imports.lst`.
+- `irxme` replaces `make` and the Python tools. Python and make are no longer required.
+- Game descriptions are `games/<id>/game.hpp` and are checked while compiling.
+
 ## 0.9.1
 
 - **Fixed: plugins with C code on the EE could freeze the game at random.** Their stack was

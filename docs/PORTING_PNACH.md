@@ -23,69 +23,59 @@ reserves memory, which the loader already does.
 Say the pnach jumps from `00123458` to a cave at `0069ABE0` that counts something and
 jumps back:
 
-<!-- test:payload.S -->
-```asm
-#include <irxme_ee.inc>
+<!-- test:ee/payload.cpp -->
+```cpp
+// ee/payload.cpp
+#include <irxme_ee.hpp>
 
-	FIRSTVARS
-counter = EE_BASE
-	.word 0, 0, 0, 0
+IRXME_EE_SLOT(1)
 
-	NEWCODE
+IRXME_FIRST_VARIABLES("counter = " IRXME_EE_BASE_TEXT "\n .word 0, 0, 0, 0");
+
+IRXME_CODE(R"(
 count_it:
-	lui   $2, HI(counter)
-	lw    $3, LO(counter)($2)
+	lui   $2, )" HI(counter) R"(
+	lw    $3, )" LO(counter) R"(($2)
 	addiu $3, $3, 1
-	sw    $3, LO(counter)($2)
-	lw    $4, 0x10($16)          /* the instruction the jump replaced */
+	sw    $3, )" LO(counter) R"(($2)
+	lw    $4, 0x10($16)          # the instruction the jump replaced
 	j     0x00123460
 	nop
+)");
 
-	PATCH 00123458
+IRXME_PATCH(00123458, R"(
 	j     count_it
 	nop
+)");
 ```
 
-- `NEWCODE` goes to your own memory, `PATCH` to that address in the game.
+- `IRXME_CODE` goes to your own memory, `IRXME_PATCH` to that address in the game.
 - Labels replace every cave address.
-- `FIRSTVARS` puts variables at exactly `EE_BASE`, so `HI`/`LO` work even if the `lui` and
-  its partner are in different `PATCH` blocks. Within one block `%hi(label)` and
+- `IRXME_FIRST_VARIABLES` puts variables at exactly the start of your memory, so `HI`/`LO` work even if the `lui` and
+  its partner are in different patches. Within one block `%hi(label)` and
   `%lo(label)` are fine too.
-- `irxme_ee.inc` turns on `noreorder`: **you write the delay slots**. Mind caves whose last
+- **You write the delay slots.** Mind caves whose last
   jump relies on the zero that happens to follow it. Add the `nop`.
 - Write in-place branches as `.word 0x...`, because their targets are relative.
 
-Makefile:
+`main.cpp` is one call:
 
-```make
-NAME    := mymod
-EE_SRC  := payload.S
-EE_SLOT := 1
-include ../../mk/plugin.mk
-```
+<!-- test:main.cpp -->
+```cpp
+#include <irxme.hpp>
+#include <ee.hpp>
 
-`_start` is one call:
-
-<!-- test:port_main.c -->
-```c
-#include <loadcore.h>
-#include <stdio.h>
-#include <irxme.h>
-#include "ee_payload.h"
-
-IRX_ID("mymod", 1, 0);
-
-int _start(int argc, char *argv[])
+IRXME_PLUGIN("mymod", 1, 0)
 {
-	int r = irxme_install(EE_BASE, ee_payload, ee_payload_size, ee_patches);
+	int r = irxme::install(ee::payload);
 
-	(void)argc; (void)argv;
 	if (r < 0) printf("[mymod] install failed: %x\n", r);
-	return MODULE_NO_RESIDENT_END;   /* all code is on the EE now */
+	return MODULE_NO_RESIDENT_END;   // all code is on the EE now
 }
 ```
 
-`imports.lst` needs `I_irxme_reserve`, `I_irxme_patch_code` and `I_printf`.
+If the cave is easy to understand, write it in C++ instead: a function with `IRXME_EXPORT`, and
+[`hook_native`](PLUGIN_GUIDE.md#ee-code) to reach it. `IRXME_REPLACE` changes a single word.
 
 ## Things to check
 
@@ -93,11 +83,11 @@ int _start(int argc, char *argv[])
   random, in a pnach as well.
 - **`patch=1` lines are rewritten every frame, a plugin applies them once.** That is the
   same thing for code and constant data. If the game itself changes the value, use
-  `irxme_on_frame` or hook the code that writes it.
+  `on_frame` or hook the code that writes it.
 - **Later lines win.** If a pnach writes an address twice, port only the last one.
 - **`extended` codes** starting with `2` are plain 32-bit writes to the remaining address.
   Other types are conditions or loops and must be written as code.
 - **Two mods at one address** still conflict, port or not. That needs a merge by hand.
-- **Compare the result.** `ee_payload.h` contains the final words. Each should equal the
-  pnach apart from the references that moved.
+- **Compare the result.** `ee.hpp`, in the plugin's `build` folder, contains the final words. Each
+  should equal the pnach apart from the references that moved.
 - Turn the pnach off when you test the plugin.

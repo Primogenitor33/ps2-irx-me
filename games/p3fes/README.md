@@ -7,7 +7,7 @@ need a description of their own.
 |---|---|
 | Folder next to the game | `irxme\p3fes` |
 | Memory for plugins | 883 KB, `009D0000`-`00AACC80` |
-| Addresses | [`include/p3fes.h`](include/p3fes.h) |
+| Addresses | [`p3fes.hpp`](p3fes.hpp) |
 | Plugins | [`hostfs`](plugins/hostfs) replaces files, [`filelog`](plugins/filelog) logs what the game opens |
 
 ## Replacing files
@@ -26,7 +26,7 @@ including the output of a mod manager. Files that exist only as source, such as 
 scripts, have to be compiled first. **Turn the original HostFS pnach off**: both use the
 same memory.
 
-`tools/discfiles.py` gets files out of your disc image and edits PAK archives.
+`irxme disc` gets files out of your disc image and edits PAK archives.
 
 ## Late loader
 

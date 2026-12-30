@@ -1,7 +1,6 @@
 // irxme.irx - uploads the EE agent, exports the irxme library, loads plugins.
 #define IRXME_NO_TAG
 #include <irxme.hpp>
-#include <irxme/library.hpp>
 extern "C" {
 #include <thbase.h>
 #include <thsemap.h>
@@ -13,14 +12,7 @@ extern "C" {
 }
 using namespace irxme;
 
-// The export table has to be the very first thing in the module.
-#define ENTRY(name) " .word irxme_" #name "\n"
-asm(".section .text.exports, \"ax\"\n .globl irxme_exports\n .type irxme_exports, @object\n irxme_exports:\n"
-    " .word 0x41c00000, 0\n .byte 1, 1, 0, 0\n .ascii \"irxme\\0\\0\\0\"\n"
-    " .word _start, irxme_nothing, irxme_nothing, irxme_nothing\n" IRXME_LIBRARY(ENTRY)
-    " .word 0\n .size irxme_exports, . - irxme_exports\n .text\n");
-extern "C" irx_export_table irxme_exports;
-extern "C" void irxme_nothing() {}
+extern "C" irx_export_table irxme_exports;          // exports.cpp
 
 alignas(64) static unsigned char agent[] = {
 #embed "agent.bin"
@@ -108,6 +100,13 @@ int irxme::call(Call &k)
 	}
 	end(c);
 	return r;
+}
+
+// For plugins built with the C version of this SDK. New ones use the template.
+extern "C" u32 irxme_call_simple(u32 func, u32 a0, u32 a1, u32 a2, u32 a3)
+{
+	Call k{ func, { a0, a1, a2, a3 }, {}, {}, 0, 0, 0 };
+	return irxme::call(k) ? 0 : k.v0;
 }
 
 /* ---- EE heap ----------------------------------------------------------- */

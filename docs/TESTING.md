@@ -3,16 +3,16 @@
 ## Co-simulator
 
 ```bash
-make test-all                 # every game, and the checks of tools/game.py
-make all-games && make test GAME=p3fes
-make test REF=/path/to/94A82AAA.HostFS.pnach
+./irxme test                  # every game
+./irxme test p3fes -v         # one, with details
+./irxme test p3fes --reference /path/to/94A82AAA.HostFS.pnach
 ```
 
-`test/sim.py` interprets both processors and runs the real pnach words and IRX files against
+`tools/sim.cpp` interprets both processors and runs the real pnach words and IRX files against
 a small fake game whose functions sit at the real addresses. It needs neither BIOS nor game.
 The general tests run for every game, including `games/_synthetic`, which is invented and shares
 no address with a real one. A game can add its own in `games/<id>/test`.
-With `REF`, the original HostFS pnach for Persona 3 FES runs in it as well and must cause the same function
+With `--reference`, the original HostFS pnach for Persona 3 FES runs in it as well and must cause the same function
 calls. The simulator is strict where bugs hide: caches go stale, calls destroy registers, and
 EE writes to IOP memory get dropped.
 
@@ -21,7 +21,7 @@ EE writes to IOP memory get dropped.
 Real emulator and BIOS, no game needed:
 
 ```bash
-make all-games && make test && test/pcsx2/build.sh p3fes
+./irxme stand-in p3fes
 ```
 
 This creates `build/p3fes/pcsx2/{basic,sdk,hostfs}/game.elf`, small programs with the game's CRC, so the shipped pnach applies to them. Put the `irxme` folder from `dist` next to one, for
@@ -43,7 +43,7 @@ all enabled. This combination exposed bugs that no single plugin did.
 ## Release
 
 1. Update `VERSION` and `CHANGELOG.md`.
-2. `tools/release.sh` builds, tests and writes one `release/*.zip` per game.
+2. `./irxme release` builds, tests and writes one `release/*.zip` per game.
 3. Try the zip with the real game.
 4. Tag `v<version>` and push. The workflow in `.github/workflows/build.yml` creates a draft
    release with the files.

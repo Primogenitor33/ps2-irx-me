@@ -1,0 +1,147 @@
+// irxme - builds, tests and packages everything. Compile it once:
+//     g++ -std=c++23 -O2 -Iinclude -Igames -o irxme tools/*.cpp games/games.cpp
+// Afterwards it rebuilds itself when its own source changes.
+#include "tool.hpp"
+#include <algorithm>
+#include <cstdlib>
+#include <unistd.h>
+
+static fs::path executable;
+fs::path root() { return executable.parent_path(); }
+
+const Entry &find_game(std::string_view id)
+{
+	for (auto &e : all_games) if (id == e.game.id) return e;
+	std::string known;
+	for (auto &e : all_games) known += std::string(" ") + e.game.id;
+	fail("there is no game \"{}\". Known:{}", id, known);
+}
+static std::vector<const Entry *> chosen(std::span<const std::string> a)
+{
+	std::vector<const Entry *> v;
+	for (auto &x : a) if (!x.starts_with("-")) v.push_back(&find_game(x));
+	if (v.empty()) for (auto &e : all_games) v.push_back(&e);
+	return v;
+}
+
+static void rebuild_if_outdated(char **argv)
+{
+	auto built = fs::last_write_time(executable);
+	std::vector<std::string> sources;
+	bool outdated = false;
+	auto look = [&](const fs::path &folder, bool compile) {
+		for (auto &f : fs::recursive_directory_iterator(folder)) {
+			auto x = f.path().extension();
+			if (!f.is_regular_file() || (x != ".cpp" && x != ".hpp")) continue;
+			outdated |= f.last_write_time() > built;
+			if (compile && x == ".cpp") sources.push_back(f.path().string());
+		}
+	};
+	look(root() / "tools", true);
+	look(root() / "include/irxme", false);
+	for (auto &d : fs::directory_iterator(root() / "games")) if (d.is_directory()) {
+		outdated |= fs::last_write_time(d.path() / "game.hpp") > built;
+		look(d.path() / "test", false);
+	}
+	outdated |= fs::last_write_time(root() / "games/games.cpp") > built || fs::last_write_time(root() / "test/stand_ins.hpp") > built;
+	if (!outdated || std::getenv("IRXME_REBUILT")) return;
+	say("irxme: rebuilding myself...");
+	const char *compiler = std::getenv("CXX");
+	std::vector<std::string> c{ compiler ? compiler : "g++", "-std=c++23", "-O2", "-I" + (root() / "include").string(), "-I" + (root() / "games").string(), "-o", executable.string() + ".new" };
+	c.insert(c.end(), sources.begin(), sources.end());
+	c.push_back((root() / "games/games.cpp").string());
+	run(c);
+	fs::rename(executable.string() + ".new", executable);
+	setenv("IRXME_REBUILT", "1", 1);
+	execv(executable.c_str(), argv);
+}
+
+static void release()
+{
+	std::string version = load_text(root() / "VERSION");
+	version.erase(version.find_last_not_of(" \r\n") + 1);
+	fs::path out = root() / "release";
+	fs::remove_all(out);
+	fs::create_directories(out);
+	for (auto &e : all_games) {
+		if (!e.real()) continue;
+		fs::path w = temporary_folder(), dist = folders(e).dist;
+		std::string id = e.game.id;
+		fs::copy(dist / "patches", w / "patches", fs::copy_options::recursive);
+		if (fs::exists(dist / "neutrino")) { fs::copy(dist / "neutrino", w / "neutrino", fs::copy_options::recursive); fs::copy(root() / "docs/HARDWARE.md", w); }
+		fs::path h = w / "next_to_game/irxme" / id;
+		fs::create_directories(h);
+		for (auto f : { "irxme.irx", "hostfs.irx" }) fs::copy(dist / "next_to_game/irxme" / id / f, h);
+		save(h / "plugins.txt", std::string_view("# One plugin per line: file.irx [args]\r\nhostfs.irx\r\n"));
+		for (auto f : { "docs/INSTALL.md", "CHANGELOG.md", "LICENSE" }) fs::copy(root() / f, w);
+		if (fs::path r = root() / "games" / id / "README.md"; fs::exists(r)) fs::copy(r, w / "GAME.md");
+		fs::path zip = out / std::format("ps2-irx-me-{}-{}.zip", version, id);
+		fs::current_path(w);
+		run({ "zip", "-qr", zip.string(), "." });
+		fs::current_path(root());
+		say("{}", zip.string());
+	}
+}
+
+static int command(const std::vector<std::string> &a)
+{
+	auto option = [&](std::string_view name) -> std::optional<std::string> {
+		auto i = std::ranges::find(a, name);
+		if (i == a.end()) return {};
+		if (i + 1 == a.end()) fail("{} needs a value", name);
+		return *(i + 1);
+	};
+	auto rest = std::span(a).subspan(a.empty() ? 0 : 1);
+	const std::string what = a.empty() ? "" : a[0];
+	if (what == "build") {
+		for (auto *e : chosen(rest)) { build_game(*e); say("built dist/{}", e->game.id); }
+	} else if (what == "test") {
+		std::vector<std::string> names;
+		for (std::size_t i = 1; i < a.size(); i++) { if (a[i] == "--reference") i++; else names.push_back(a[i]); }
+		for (auto &e : all_games) build_game(e);          // some tests mix up two games on purpose
+		bool ok = test_descriptions();
+		for (auto *e : chosen(names)) {
+			build_tests(*e);
+			std::optional<fs::path> reference;
+			if (auto r = option("--reference")) reference = *r;
+			ok &= run_tests(*e, reference, std::ranges::contains(a, "-v"));
+		}
+		return ok ? 0 : 1;
+	} else if (what == "plugin" && a.size() >= 2) {
+		const Entry &e = find_game(option("--game").value_or(all_games.front().game.id));
+		fs::path source = a[1], out = option("--out").value_or((source / "build" / e.game.id).string());
+		build_plugin(e, source, out);
+		say("{}", (out / (fs::weakly_canonical(source).filename().string() + ".irx")).string());
+	} else if (what == "check" && a.size() == 3) return check_game(find_game(a[1]).game, a[2]) ? 0 : 1;
+	else if (what == "disc") return disc_command(rest);
+	else if (what == "stand-in" && a.size() == 2) build_stand_in(find_game(a[1]));
+	else if (what == "release") { if (int r = command({ "test" })) return r; release(); }
+	else if (what == "clean") { for (auto d : { "build", "dist", "release" }) fs::remove_all(root() / d); }
+	else {
+		say("irxme build [GAME]                       everything for one game, or for all, into dist/\n"
+		    "irxme test [GAME] [-v] [--reference PNACH]  build and run the tests\n"
+		    "irxme plugin FOLDER [--game GAME] [--out FOLDER]  build one plugin\n"
+		    "irxme check GAME ELF                     compare a game description with the executable\n"
+		    "irxme disc ...                           files on your disc image and in PAK archives\n"
+		    "irxme stand-in GAME                      test programs for PCSX2\n"
+		    "irxme release                            test everything, then write release/*.zip\n"
+		    "irxme clean");
+		return what.empty() ? 0 : 2;
+	}
+	return 0;
+}
+
+int main(int argc, char **argv)
+{
+	try {
+		std::error_code none;
+		executable = fs::read_symlink("/proc/self/exe", none);
+		if (executable.empty()) executable = fs::weakly_canonical(argv[0]);
+		if (!fs::exists(root() / "include/irxme.hpp")) fail("keep the irxme program in the repository's main folder");
+		rebuild_if_outdated(argv);
+		return command({ argv + 1, argv + argc });
+	} catch (std::exception &e) {
+		std::cerr << "irxme: " << e.what() << '\n';
+		return 1;
+	}
+}

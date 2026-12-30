@@ -73,7 +73,7 @@ int call(Call &c) asm("irxme_call");
 template <class... A> u32 call(u32 func, A... args)
 {
 	Call c;
-	int n = 0, m = 0;
+	[[maybe_unused]] int n = 0, m = 0;
 	c.func = func;
 	for (u32 *p = c.a; p < &c.v0; p++) *p = 0;
 	([&] {

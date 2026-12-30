@@ -12,6 +12,7 @@ static void sum_pre(Context &c) { c.r[A0] = 100; c.cookie = 1; }
 static void sum_post(Context &c) { c.r[V0] += c.cookie; }
 static void f_pre(Context &c) { T(c.f[12] == bits(1.5f)); T(c.f[13] == bits(2.5f)); T(c.r[A1] == 3); c.f[12] = bits(8.0f); }
 static void nest_pre(Context &c) { T(call(0x310000, 1, 0, 0, 0) == 101); }
+static void inside(Context &c) { T(c.r[A1] == 0x5A000005 && c.r[RA] == 0x5A00001F); }
 static void mid(Context &c) { T(c.r[V0] == 10 && c.r[T0] == 7); c.r[T0] = 90; }
 /* A slow callback must not keep the EE from taking interrupts. V(20) counts
  * vblanks in the PCSX2 stand-in; the simulator leaves it at 0. */
@@ -70,17 +71,19 @@ IRXME_PLUGIN("testplug", 1, 0)
 	T(free(p) == 0 && free(p) < 0 && alloc(112) == p);
 	r = alloc(game.heap_end() - game.heap()); T(r == 0);
 	T(reserve(game.heap() - 16, 16) < 0 && reserve(game.heap_end() - 16, 32) < 0);
+	T(install(ee::payload) == 0 && get<u32>(0x300100) == ee::target);
+	put<u32>(ee::target, 77); T(call(0x300110) == 77);
+	T(call(ee::frames, 7) == 0x600D);
 	T(hook(0x310000, sum_pre, sum_post, 0) >= 0);
 	T(hook(0x311000, f_pre, 0, 0) >= 0);
 	T(hook(0x312000, nest_pre, 0, 0) >= 0);
 	T(hook_instruction(0x320008, mid, 0) >= 0);
+	T(hook_instruction(0x321100, inside, 0) >= 0);
 	T(hook_instruction(0x320018, mid, 0) == ERR_RELOC);
 	T(hook(0x320018, skip, 0, 0) == ERR_RELOC);
 	T(hook(0x330100, skip, 0, 0) >= 0);
 	ids[0] = hook(0x330300, ch1, 0, &chain1);
 	ids[1] = hook(0x330300, ch1, 0, &chain2);
-	T(install(ee::payload) == 0 && get<u32>(0x300100) == ee::target);
-	put<u32>(ee::target, 77); T(call(0x300110) == 77);
 	T(hook_native(0x330200, ee::native, ee::original_slot) >= 0);
 	T(on_frame(frame, 0) == 0);
 	t.attr = TH_C; t.option = 0; t.thread = late; t.stacksize = 0x1000; t.priority = 50;

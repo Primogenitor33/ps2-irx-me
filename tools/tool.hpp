@@ -1,0 +1,40 @@
+// The parts of the irxme tool.
+#pragma once
+#include "util.hpp"
+#include <irxme/game.hpp>
+#include <functional>
+#include <optional>
+
+struct StandIn { const char *name; u32 address; int id; };
+struct Tests;
+
+// One supported game, see games/games.cpp.
+struct Entry {
+	const irxme::Game &game;
+	std::vector<StandIn> stand_ins;
+	std::function<void(Tests &)> checks;
+	bool real() const { return game.id[0] != '_'; }
+};
+extern const std::vector<Entry> all_games;
+const Entry &find_game(std::string_view id);
+
+// ---- build.cpp
+struct Folders { fs::path build, dist; };
+Folders folders(const Entry &);
+void build_game(const Entry &);
+void build_plugin(const Entry &, const fs::path &source, const fs::path &out);
+void build_tests(const Entry &);                   // stand-in programs and test plugins
+void build_stand_in(const Entry &);                // the same as programs for PCSX2
+std::string align_stack(const std::string &assembly, const std::string &file);
+
+// ---- patches.cpp
+std::string make_pnach(const irxme::Game &, const Elf &loader, u32 trigger, std::string_view title, std::string_view description);
+std::string make_neutrino(const irxme::Game &, const Elf &loader);
+bool check_game(const irxme::Game &, const fs::path &elf);
+
+// ---- disc.cpp
+int disc_command(std::span<const std::string> arguments);
+
+// ---- tests.cpp
+bool run_tests(const Entry &, const std::optional<fs::path> &reference, bool verbose);
+bool test_descriptions();

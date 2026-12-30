@@ -60,8 +60,8 @@ To use another folder than `/mods/p3fes`, change `root=` in `config/irxme-p3fes.
 
 ## How it works
 
-- `loader/make_neutrino.py` turns the loader into codes for Neutrino's cheat engine. They run once,
-  when the start-up code calls `main()`; `[neutrino]` in `game.toml` says where that is.
+- `tools/patches.cpp` turns the loader into codes for Neutrino's cheat engine. They run once,
+  when the start-up code calls `main()`; `neutrino` in `game.hpp` says where that is.
 - `irxmefs.irx` (`hw/irxmefs`) is loaded between Neutrino's `fhi_bd.irx` and the drivers. It takes over the
   function drivers report to, so it can share the drive with Neutrino, and offers the mods folder
   as `host:`.

@@ -9,6 +9,7 @@ IRXME_FUNCTION(int, sum9, 0x310000, int,int,int,int,int,int,int,int,int);
 IRXME_FUNCTION(float, pickf, 0x311000, int, float, int, float);
 IRXME_FUNCTION(int, nested, 0x312000, int);
 IRXME_FUNCTION(int, mid, 0x320000, int);
+IRXME_FUNCTION(int, changed, 0x321000);
 extern "C" void scenario()
 {
 	int i;
@@ -18,6 +19,7 @@ extern "C" void scenario()
 	V(2) = 0; { union { float f; int i; } u; u.f = pickf(9, 1.5f, 3, 2.5f); check("pickf", u.i); }
 	check("nested", nested(4));               /* callback calls into a hooked function */
 	check("mid", mid(5));
+	check("changed", changed());               /* registers lost by a hook in the middle */
 	check("skip", ta(1, 2));
 	check("kept", kept(0x310000, 1, 2, 3));
 	check("native", tb(3));

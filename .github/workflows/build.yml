@@ -17,14 +17,16 @@ jobs:
       - name: Install the PS2 toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgmp10 libmpc3 libmpfr6 make python3 zip
+          sudo apt-get install -y g++ libgmp10 libmpc3 libmpfr6 zip
           mkdir -p "$PS2DEV"
           curl -fsSL https://github.com/ps2dev/ps2dev/releases/download/latest/ps2dev-ubuntu-latest.tar.gz | tar xz --strip-components 1 -C "$PS2DEV"
           echo "$PS2DEV/ee/bin" >> "$GITHUB_PATH"
           echo "$PS2DEV/iop/bin" >> "$GITHUB_PATH"
           echo "$PS2SDK/bin" >> "$GITHUB_PATH"
+      - name: Compile the build tool
+        run: g++ -std=c++23 -O2 -Iinclude -Igames -o irxme tools/*.cpp games/games.cpp
       - name: Build, test and package
-        run: tools/release.sh
+        run: ./irxme release
       - uses: actions/upload-artifact@v4
         with:
           name: ps2-irx-me
