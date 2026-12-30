@@ -651,7 +651,7 @@ static bool enough_memory(const char *name, const char *arguments, int length)
 		memcpy(p + strlen(name) + 2, arguments, length);
 		waiting_used += size;
 		waiting_need += needed;
-		say("[irxme] %s: loads after the game's drivers, when there is room\n", name);
+		say("[irxme] %s: waits for the game's drivers\n", name);
 		return false;
 	}
 	const int most = game.late_load && spare(true) > left ? spare(true) : left;

@@ -109,7 +109,7 @@ static void general_tests(Tests &t)
 		const auto one = normal(m.calls);
 		std::size_t at = 0;
 		bool order = true;
-		for (std::string_view s : { "lateplug.irx: loads after", "[any] works", "lateplug.irx: not loaded, it needs", "[late] starts with 3: one two", "lateplug.irx: loaded", "[late] on_loaded" })
+		for (std::string_view s : { "lateplug.irx: waits for", "[any] works", "lateplug.irx: not loaded, it needs", "[late] starts with 3: one two", "lateplug.irx: loaded", "[late] on_loaded" })
 			order = order && (at = m.log.find(s, at)) != m.log.npos;
 		t.expect("plugin that doesn't fit is loaded after the game's drivers, a second one is refused", order && m.log.find("[late] starts") == m.log.rfind("[late] starts"), m.log);
 		m = simulate(t.host("anyplug.irx\n"), "late");
