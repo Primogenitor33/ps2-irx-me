@@ -31,7 +31,7 @@ ISO on an exFAT hard disk, MX4SIO, iLink) and where the mods are. Game and mods 
 the hard disk. The names are fixed: `p3fes.iso` and `mods/p3fes`, next to the launcher or at the top of another drive. An
 installed game is found by the name of its program, such as `SLUS_216.21`.
 
-It writes the settings into `irxme.cfg`, without changing the size of the file. That file also takes what the menu doesn't offer:
+It writes the settings into `irxme.cfg`. That file also takes what the menu doesn't offer:
 
 ```ini
 # no menu, start this one right away:
@@ -46,8 +46,8 @@ screen = none
 -gsm=fp2
 ```
 
-Programs that write this file should fill it up to 2048 bytes with line breaks, because the menu can only save what fits. They
-should leave a file that is there already alone, and `overlay.vfs` too: both belong to the player.
+The launcher makes this file when settings are changed for the first time. Programs that write it should leave one that is
+there already alone, and `overlay.vfs` too: both belong to the player.
 
 The rest of this page is for using Neutrino without the launcher.
 
@@ -103,7 +103,9 @@ its disc with mods from the disk. Mods for Ratchet & Clank from such a disk work
 
 ## Writing files
 
-Put an `overlay.vfs` into the mods folder, next to `irxme/`:
+Everything that is written goes into one file, `overlay.vfs` in the mods folder, next to `irxme/`. The launcher makes it when
+a game is started and there is none, on USB and on the PS2's internal hard disk. Without the launcher, on MX4SIO or iLink,
+or for another size than 1 MB, make it on a PC:
 
 ```bash
 irxme vfs create overlay.vfs 1024      # KB, from 64 to 65536
@@ -123,7 +125,7 @@ again. Copy the file to the drive as a whole, never create it there with a tool 
 FAT32, exFAT and APA drives, for up to 64 files with paths of up to 51 letters. It takes 7 KB of IOP memory, but only once
 something has been written.
 
-Tested in PCSX2 with emulated USB and hard drives. Not tested on a real console.
+Tested in PCSX2 with emulated USB and hard drives, including the file the launcher makes. Not tested on a real console.
 
 PCSX2 doesn't need it: there `host:` writes ordinary files.
 

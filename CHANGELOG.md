@@ -5,7 +5,7 @@
 - **A launcher for real consoles.** `irxme console` packs `irxme.elf` with Neutrino and the drivers. It shows the supported
   games, and the settings for where each game and its mods are. See [The launcher](docs/HARDWARE.md#the-launcher).
 - **Plugins can write files on a real console.** They go into one container, `overlay.vfs`, that is laid over the mods
-  folder. The drive's own file system is never changed. `irxme vfs` makes and opens it. See
+  folder. The launcher makes it, `irxme vfs` opens it on a PC. No other file on the drive changes. See
   [Writing files](docs/HARDWARE.md#writing-files).
 - **Mods from the PS2's internal hard disk** in its own format: APA partitions with PFS. The game can be installed
   there too. See [Real console](docs/HARDWARE.md#the-ps2s-own-hard-disk-apa).

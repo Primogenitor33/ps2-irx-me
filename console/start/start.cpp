@@ -26,6 +26,8 @@
 #include <sbv_patches.h>
 #include <sifrpc.h>
 #include <unistd.h>
+#include <dirent.h>
+#include <irxme/vfs.hpp>
 
 static char self[256], file[300], text[8192];
 
@@ -193,8 +195,8 @@ static void open_usb_drive()
 	usb_open = true;
 }
 static bool on_usb() { return !strncmp(self, "mass", 4) || !strncmp(self, "usb", 3); }
-/* For the menu: controllers, and still be able to read from where we are. */
-static void prepare_menu()
+/* From here on only our own drivers are there, and we can still read from where we are. */
+static void own_drivers()
 {
 	if (on_usb() && !usb_open) open_usb_drive();
 	else if (!strncmp(self, "mc", 2)) {
@@ -203,32 +205,144 @@ static void prepare_menu()
 		SifLoadModule("rom0:MCMAN", 0, nullptr);
 		SifLoadModule("rom0:MCSERV", 0, nullptr);
 	}
+}
+static void prepare_menu()
+{
+	own_drivers();
 	if (!start_controllers()) stop("The controllers don't work.", "Add a line like start = p3fes to irxme.cfg to do without them.");
+}
+struct Apa { u32 sum, magic, next, before; char id[32], passwords[16]; u32 start, length; u16 type, flags; };
+static u8 sector[512] __attribute__((aligned(64)));
+static bool read_sector(u32 at) { hddAtaTransfer_t t = { at, 1 }; return fileXioDevctl("hdd0:", HDIOC_READSECTOR, &t, sizeof(t), sector, 512) >= 0; }
+static void common_drivers() { if (!usb_open && !disk_drivers) { load_all({ IRX(iomanx), IRX(filexio) }, "drives"); fileXioInit(); } }
+static void hard_disk_drivers()
+{
+	if (disk_drivers) return;
+	common_drivers();
+	load_all({ IRX(dev9), IRX(atad), IRX(hdd), IRX(pfs) }, "hard disk");
+	fileXioInit();
+	disk_drivers = true;
+}
+/* Calls f with each partition that isn't just an addition to another one, until it returns true. */
+template <class F> static bool each_partition(F f)
+{
+	hard_disk_drivers();
+	u32 at = 0;
+	for (int n = 0; n < 4096 && read_sector(at); n++) {
+		const Apa apa = *reinterpret_cast<Apa *>(sector);
+		if (apa.magic != 0x00415041 || apa.start != at) break;
+		if (!(apa.flags & 1) && f(apa)) return true;
+		if (!(at = apa.next)) break;
+	}
+	return false;
 }
 /* The name of the partition where a game is installed, found by the name of its program such as SLUS_216.21. */
 static const char *installed(const char *program)
 {
 	static char found[33];
-	struct Apa { u32 sum, magic, next, before; char id[32], passwords[16]; u32 start, length; u16 type, flags; };
-	static u8 sector[512] __attribute__((aligned(64)));
-	auto read_sector = [](u32 at) { hddAtaTransfer_t t = { at, 1 }; return fileXioDevctl("hdd0:", HDIOC_READSECTOR, &t, sizeof(t), sector, 512) >= 0; };
-	if (!disk_drivers) {
-		if (!usb_open) load_all({ IRX(iomanx), IRX(filexio) }, "hard disk");
-		load_all({ IRX(dev9), IRX(atad), IRX(hdd) }, "hard disk");
-		fileXioInit();
-		disk_drivers = true;
-	}
-	u32 at = 0;
-	for (int n = 0; n < 4096 && read_sector(at); n++) {
-		const Apa apa = *reinterpret_cast<Apa *>(sector);
-		if (apa.magic != 0x00415041 || apa.start != at) break;
-		if (apa.type == 0x1337 && !(apa.flags & 1) && read_sector(at + 0x808) && *reinterpret_cast<u32 *>(sector) == 0xDEADFEED && strstr(reinterpret_cast<char *>(sector) + 172, program)) {
-			memcpy(found, apa.id, 32);
-			return found;
+	return each_partition([&](const Apa &apa) {
+		if (apa.type != 0x1337 || !read_sector(apa.start + 0x808) || *reinterpret_cast<u32 *>(sector) != 0xDEADFEED || !strstr(reinterpret_cast<char *>(sector) + 172, program)) return false;
+		memcpy(found, apa.id, 32);
+		return true;
+	}) ? found : nullptr;
+}
+
+/* ---- overlay.vfs, where mods save something (irxme/vfs.hpp) ------------------ */
+struct Container {
+	int fd;
+	bool at(u32 sec) { return lseek(fd, sec * 512, SEEK_SET) == static_cast<int>(sec * 512); }
+	bool read(u32 sec, void *p, u32 n) { return at(sec) && ::read(fd, p, n * 512) == static_cast<int>(n * 512); }
+	bool write(u32 sec, const void *p, u32 n) { return at(sec) && ::write(fd, p, n * 512) == static_cast<int>(n * 512); }
+	bool flush() { return true; }
+};
+enum Overlay { NO_FOLDER, THERE, MISSING, CREATED, FAILED };
+static bool in_folder(char *path, int room, const char *drive, const char *root, const char *name)
+{
+	if (strlen(drive) + strlen(root) + strlen(name) + 3 > (size_t)room) return false;
+	strcpy(path, drive); strcat(path, *root == '/' ? "" : "/"); strcat(path, root);
+	DIR *d = opendir(path);
+	if (!d) return false;
+	closedir(d);
+	strcat(path, "/"); strcat(path, name);
+	return true;
+}
+static Overlay look_for_overlay(const char *drive, const char *root)
+{
+	static char path[400];
+	if (!in_folder(path, sizeof(path), drive, root, "overlay.vfs")) return NO_FOLDER;
+	int fd = open(path, O_RDONLY);
+	if (fd < 0) return MISSING;
+	// One that was begun but not finished has no header yet. Any other is left alone, damaged or not.
+	bool header = false;
+	Container c{ fd };
+	for (u32 slot = 0; slot < 2; slot++) header = header || !c.read(slot * irxme::vfs::TABLE, sector, 1) || !memcmp(sector, "IRXMEVFS", 8);
+	const int size = lseek(fd, 0, SEEK_END);
+	close(fd);
+	return header && size >= (int)irxme::vfs::SMALLEST ? THERE : MISSING;
+}
+static Overlay create_overlay(const char *drive, const char *root)
+{
+	constexpr u32 SIZE = 1024 * 1024, PART = 64 * 1024;
+	static char path[400];
+	static u8 zero[PART] __attribute__((aligned(64)));
+	static irxme::vfs::Table table __attribute__((aligned(64)));
+	if (!in_folder(path, sizeof(path), drive, root, "overlay.vfs")) return NO_FOLDER;
+	scr_printf("\n   Making overlay.vfs, where mods save something ");
+	int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0777);
+	if (fd < 0) return FAILED;
+	bool good = true;
+	for (u32 n = 0; good && n < SIZE; n += PART) { good = write(fd, zero, PART) == (int)PART; scr_printf("."); }
+	Container c{ fd };
+	static irxme::vfs::Vfs<Container> fs{ c, table };
+	good = good && !fs.format(SIZE / 512);
+	if (close(fd) < 0) good = false;
+	return good && look_for_overlay(drive, root) == THERE ? CREATED : FAILED;
+}
+/* Makes sure that the folder of the mods has one. The file is made while nothing else runs, afterwards only its contents change. */
+static void prepare_overlay(const char *drive, const char *root)
+{
+	Overlay result = NO_FOLDER;
+	auto look = [&](const char *at) {
+		result = look_for_overlay(at, root);
+		if (result == MISSING) result = create_overlay(at, root);
+		return result != NO_FOLDER;
+	};
+	if (!strcasecmp(drive, "usb")) {
+		static char at[16];
+		if (on_usb()) { strncat(at, self, strcspn(self, ":") + 1); look(at); }
+		else {
+			common_drivers();
+			load_all({ IRX(usbd), IRX(bdm), IRX(fatfs), IRX(usbmass) }, "USB");
+			usb_open = true;
+			strcpy(at, "mass0:");
+			for (int tries = 0; tries < 8 * 60; tries++) {     // the drive takes a moment
+				next_picture();
+				if (tries % 15) continue;
+				at[4] = '0' + tries / 15 % 4;
+				if (look(at)) break;
+			}
 		}
-		if (!(at = apa.next)) break;
+	} else if (!strcasecmp(drive, "hdd")) {
+		const bool ours = !strncmp(self, "pfs0:", 5);
+		if (ours) fileXioUmount("pfs0:");
+		each_partition([&](const Apa &apa) {                  // the first one with this folder, like irxmefs
+			if (apa.type != 0x0100) return false;
+			static char name[40];
+			strcpy(name, "hdd0:"); strncat(name, apa.id, 32);
+			if (fileXioMount("pfs0:", name, FIO_MT_RDONLY) < 0) return false;
+			result = look_for_overlay("pfs0:", root);
+			fileXioUmount("pfs0:");
+			if (result == MISSING) {
+				result = FAILED;
+				if (fileXioMount("pfs0:", name, FIO_MT_RDWR) >= 0) { result = create_overlay("pfs0:", root); fileXioUmount("pfs0:"); }
+			}
+			return result != NO_FOLDER;
+		});
+		if (ours && fileXioMount("pfs0:", partition, FIO_MT_RDONLY) < 0) stop("Can't open this partition of the hard disk:", partition);
 	}
-	return nullptr;
+	if (result != FAILED) return;
+	scr_printf("\n\n   That didn't work. Is the drive full? Mods can't save anything now.\n");
+	for (int i = 0; i < 4 * 60; i++) next_picture();
 }
 
 /* Neutrino's only segment lies near the end of memory, so it can be put in place from here. PS2SDK's LoadELFFromFile() has the I/O processor read
@@ -325,11 +439,11 @@ static void read_settings()
 		strcpy(to, value);
 	}
 }
-/* The file keeps its size, so nothing but its contents changes on the drive. */
+/* The file is made if there is none, and grows to a size that has room for everything. After that only its contents change. */
 static const char *save_settings()
 {
 	static const char head[] = "# Settings of irxme.elf, changed in its menu.\r\n";
-	if (!file_size) return "There is no irxme.cfg, so this lasts until you leave.";
+	if (file_size < 2048) file_size = 2048;
 	strcpy(text, head);
 	if (direct[0]) { strcat(text, "start = "); strcat(text, direct); strcat(text, "\r\n"); }
 	for (auto &g : games) {
@@ -345,7 +459,7 @@ static const char *save_settings()
 	for (; n < file_size; n++) text[n] = n % 2 ? '\n' : '\r';
 	const bool disk = !strncmp(self, "pfs0:", 5);
 	if (disk) { fileXioUmount("pfs0:"); if (fileXioMount("pfs0:", partition, FIO_MT_RDWR) < 0) return "The hard disk can't be written, not saved."; }
-	int fd = open(file, O_WRONLY), done = fd < 0 ? -1 : write(fd, text, file_size);
+	int fd = open(file, O_WRONLY | O_CREAT, 0777), done = fd < 0 ? -1 : write(fd, text, file_size);
 	if (fd >= 0 && close(fd) < 0) done = -1;
 	if (disk) { fileXioUmount("pfs0:"); if (fileXioMount("pfs0:", partition, FIO_MT_RDONLY) < 0) stop("Can't open this partition of the hard disk:", partition); }
 	return done == file_size ? "Saved." : "Saving didn't work, this lasts until you leave.";
@@ -510,6 +624,8 @@ int main(int argc, char **argv)
 		chosen = &menu();
 	}
 	Game &g = *chosen;
+	auto other_drive = [](const char *from) { return strncasecmp(from, "disc", 4) && strncasecmp(from, "none", 4) && !(on_usb() && (!strncasecmp(from, "usb", 3) || !strncasecmp(from, "mass", 4))); };
+	if (other_drive(g.game) || other_drive(g.mods)) own_drivers();      // the file manager's would be in the way of ours
 	strcpy(folder, self);
 	char *name = strrchr(folder, '/');
 	strcpy(name ? name + 1 : strchr(folder, ':') ? strchr(folder, ':') + 1 : folder, "neutrino/");
@@ -542,6 +658,9 @@ int main(int argc, char **argv)
 	}
 	stop_controllers();
 
+	init_scr();
+	scr_printf("\n\n   PS2-IRX-ME\n\n   %s\n", g.title);
+
 	/* The mods */
 	const char *start = folder, *root = "";
 	if (mods) {
@@ -549,6 +668,7 @@ int main(int argc, char **argv)
 		const char *mods_drive = !strcasecmp(g.mods, "hdd") ? "ata" : g.mods;
 		const bool test = !strcasecmp(g.screen, "test"), log = !strcasecmp(g.screen, "log"), other = !disc && strcasecmp(game_drive, mods_drive);
 		if (test) strcpy(strrchr(const_cast<char *>(root), '/') + 1, "irxme-test");
+		prepare_overlay(g.mods, root);
 		if (!file_has(folder, "config/irxme-", g.id, ".toml")) stop("The files for this game are missing in the folder neutrino:", g.title);
 		strcpy(toml, "name = \"PS2-IRX-ME\"\ndepends = [\"irxme-"); strcat(toml, g.id); strcat(toml, disc ? "-disc\"" : "\"");
 		if (other) {                                           // on another drive than the game
