@@ -1,9 +1,0 @@
-irxme_IMPORTS_start
-I_irxme_read_str
-I_irxme_hook
-I_irxme_on_frame
-irxme_IMPORTS_end
-
-stdio_IMPORTS_start
-I_printf
-stdio_IMPORTS_end

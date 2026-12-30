@@ -16,7 +16,7 @@
 - **Fixed: plugins with C code on the EE could freeze the game at random.** Their stack was
   sometimes only 8-byte aligned. If the game switched threads at that moment, `gp` and `at` came
   back damaged. **Rebuild every plugin that has a `.c` file in `EE_SRC`**; the source needs no
-  change. Found by Alexandra.
+  change. Found by alexankitty.
 - The simulator checks the alignment, and knows float math and multiply-add.
 
 ## 0.9.0
