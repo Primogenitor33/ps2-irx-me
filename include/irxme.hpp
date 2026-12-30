@@ -122,6 +122,11 @@ u32 temporary_string(Context &ctx, const char *s) asm("irxme_temporary_string");
 // Called once per vblank with the game frozen. Returns 0 or an error.
 int on_frame(void (*cb)(void *user), void *user = nullptr) asm("irxme_on_frame");
 
+// Called once, after every plugin was loaded and before the game continues. At
+// most 4 in total. Works even if the drive with plugins.txt can't be read, when
+// something else than the core loads the module.
+int on_loaded(void (*cb)()) asm("irxme_on_loaded");
+
 // Events that never reached a callback because all channels were busy.
 u32 dropped_events() asm("irxme_dropped_events");
 

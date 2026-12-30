@@ -220,6 +220,13 @@ int irxme::on_frame(void (*cb)(void *), void *user)
 	return r;
 }
 
+static void (*loaded[4])();
+int irxme::on_loaded(void (*cb)())
+{
+	for (auto &l : loaded) if (!l) { l = cb; return 0; }
+	return ERR_FULL;
+}
+
 /* ---- threads ----------------------------------------------------------- */
 static void worker(void *arg)
 {
@@ -341,6 +348,7 @@ static void load_plugins(void *arg)
 		if (r < 0) printf("[irxme] %s: load failed (%d)\n", p, r);
 		else printf("[irxme] %s: %s\n", p, (res & 3) == MODULE_NO_RESIDENT_END ? "done, unloaded" : "loaded");
 	}
+	for (auto cb : loaded) if (cb) cb();
 	mbox.boot_done = 1;
 	ExitDeleteThread();
 }

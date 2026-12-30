@@ -87,6 +87,11 @@ Registers you don't change keep all their 128 bits.
 `int on_frame(void (*cb)(void *user), void *user)` calls `cb` once per vertical blank
 with the game frozen. At most 8 in total.
 
+## After loading
+
+`int on_loaded(void (*cb)())` calls `cb` once when every plugin has been loaded and before the game
+continues. At most 4 in total.
+
 ## Installing EE code
 
 `int install(const Payload &p)` reserves the memory, uploads the code, then applies the in-place

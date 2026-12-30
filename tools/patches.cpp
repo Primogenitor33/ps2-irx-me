@@ -75,6 +75,21 @@ env = ["EE"]
 )", g.name, g.serial, g.id, codes);
 }
 
+// Neutrino 1.9.0-beta6 writes to address 0 when it doesn't emulate the disc: it looks
+// for the settings inside cdvdman_emu.irx without having loaded that file. Here the
+// file is loaded, but for a slot of the IOP image that doesn't exist, so it never runs.
+std::string make_neutrino_disc(std::string_view base)
+{
+	return std::format(R"(# The same as {0}.toml, for playing from the original disc. Generated.
+depends = ["{0}"]
+
+[[module]]
+file = "cdvdman_emu.irx"  # never started, only keeps Neutrino from writing to address 0
+ioprp = "UNUSED"
+env = ["EE"]
+)", base);
+}
+
 bool check_game(const Game &g, const fs::path &path)
 {
 	Elf e(load(path));

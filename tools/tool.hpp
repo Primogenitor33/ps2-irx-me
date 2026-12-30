@@ -27,9 +27,13 @@ void build_tests(const Entry &);                   // stand-in programs and test
 void build_stand_in(const Entry &);                // the same as programs for PCSX2
 std::string align_stack(const std::string &assembly, const std::string &file);
 
+// ---- kit.cpp
+void make_kit(const Entry &, const fs::path &neutrino, const std::optional<std::string> &mods, const std::string &version);
+
 // ---- patches.cpp
 std::string make_pnach(const irxme::Game &, const Elf &loader, u32 trigger, std::string_view title, std::string_view description);
 std::string make_neutrino(const irxme::Game &, const Elf &loader);
+std::string make_neutrino_disc(std::string_view base);
 bool check_game(const irxme::Game &, const fs::path &elf);
 
 // ---- disc.cpp

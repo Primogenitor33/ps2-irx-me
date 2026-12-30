@@ -56,10 +56,14 @@ static void rebuild_if_outdated(char **argv)
 	execv(executable.c_str(), argv);
 }
 
-static void release()
+static std::string version_text()
 {
 	std::string version = load_text(root() / "VERSION");
-	version.erase(version.find_last_not_of(" \r\n") + 1);
+	return version.erase(version.find_last_not_of(" \r\n") + 1);
+}
+static void release()
+{
+	std::string version = version_text();
 	fs::path out = root() / "release";
 	fs::remove_all(out);
 	fs::create_directories(out);
@@ -116,6 +120,13 @@ static int command(const std::vector<std::string> &a)
 	else if (what == "disc") return disc_command(rest);
 	else if (what == "stand-in" && a.size() == 2) build_stand_in(find_game(a[1]));
 	else if (what == "release") { if (int r = command({ "test" })) return r; release(); }
+	else if (what == "kit") {
+		auto neutrino = option("--neutrino");
+		if (a.size() < 2 || !neutrino) fail("irxme kit GAME --neutrino FOLDER [--mods FOLDER]");
+		const Entry &e = find_game(a[1]);
+		build_game(e);
+		make_kit(e, fs::absolute(*neutrino), option("--mods"), version_text());
+	}
 	else if (what == "clean") { for (auto d : { "build", "dist", "release" }) fs::remove_all(root() / d); }
 	else {
 		say("irxme build [GAME]                       everything for one game, or for all, into dist/\n"
@@ -124,6 +135,7 @@ static int command(const std::vector<std::string> &a)
 		    "irxme check GAME ELF                     compare a game description with the executable\n"
 		    "irxme disc ...                           files on your disc image and in PAK archives\n"
 		    "irxme stand-in GAME                      test programs for PCSX2\n"
+		    "irxme kit GAME --neutrino FOLDER [--mods FOLDER]  files to test a real console\n"
 		    "irxme release                            test everything, then write release/*.zip\n"
 		    "irxme clean");
 		return what.empty() ? 0 : 2;

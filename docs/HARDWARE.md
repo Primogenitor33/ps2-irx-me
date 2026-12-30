@@ -16,7 +16,7 @@ You need:
 
 ## Set it up
 
-1. Copy the two files from `neutrino/modules` and the one from `neutrino/config` into the folders
+1. Copy the two files from `neutrino/modules` and the ones from `neutrino/config` into the folders
    of the same name in your Neutrino folder.
 2. Create `mods/<game>` on the drive and put there what goes next to the game on a PC:
 
@@ -38,11 +38,14 @@ Neutrino's command line decides both, and only loads the drivers for the drive y
 | Game from | Mods from | Command |
 |---|---|---|
 | ISO on USB | the same drive | `neutrino.elf -bsd=usb -dvd=mass:p3f.iso -cfg=irxme-p3fes` |
-| Disc | USB | `neutrino.elf -bsd=usb -cfg=irxme-p3fes` |
+| Disc | USB | `neutrino.elf -bsd=usb -cfg=irxme-p3fes-disc` |
 
 Use `-bsd=mx4sio`, `-bsd=ata` or `-bsd=ilink` for other drives. These have not been tried. ISO and
 mods must be on the same drive. The network and MMCE drivers don't work with this yet, because
 they are not block devices.
+
+The `-disc` file is needed because Neutrino 1.9.0-beta6 writes to address 0 when it runs a game from its
+original disc. It works around that.
 
 Launchers for Neutrino usually have a place for extra arguments. Add `-cfg=irxme-p3fes`.
 
@@ -67,6 +70,16 @@ To use another folder than `/mods/p3fes`, change `root=` in `config/irxme-p3fes.
   as `host:`.
 - The core is loaded by Neutrino after each IOP reset, and waits for the game to reach the loader
   before it loads plugins.
+
+## The test kit
+
+```bash
+./irxme kit p3fes --neutrino FOLDER [--mods FOLDER]
+```
+
+packs Neutrino, the drivers, a self-test and programs that start everything from uLaunchELF into one
+zip. `FOLDER` is an unpacked Neutrino release with its `LICENSE` file added. The self-test
+(`games/p3fes/plugins/hwtest`) shows its results on the TV. [Instructions](HARDWARE_TEST.md)
 
 ## Testing in PCSX2
 

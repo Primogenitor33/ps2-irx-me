@@ -390,6 +390,7 @@ void build_game(const Entry &e)
 			save(patches / std::format("{:08X}.IrxLoaderLate.pnach", g.crc), make_pnach(g, loader(e, b / "loader_late", { "-DLATE" }), g.late_trigger, "IrxLoaderLate",
 				"Fallback that starts later in the boot. Do not enable together with IrxLoader."));
 		if (g.has_neutrino())
+			save(d / "neutrino/config" / std::format("irxme-{}-disc.toml", g.id), make_neutrino_disc(std::format("irxme-{}", g.id))),
 			save(d / "neutrino/config" / std::format("irxme-{}.toml", g.id), make_neutrino(g, loader(e, b / "loader_neutrino", { "-DPRELOADED" })));
 	});
 	start([&] {

@@ -36,5 +36,6 @@ constexpr address unk_0055B700            = 0x0055B700;  // [?]
 constexpr address unk_0055D108            = 0x0055D108;  // [?]
 constexpr address unk_00566B08            = 0x00566B08;  // [?]   patch hooks it with a no-op
 constexpr address unk_00569058            = 0x00569058;  // [?]
+constexpr address memory_card_text        = 0x006B3860;  // [elf] "Checking memory card (8MB)", 32 bytes, then 32 for the second line
 constexpr address dirlist_SOUND           = 0x00638320;  // [use] cvFsOpen dirlist for /SOUND
 }

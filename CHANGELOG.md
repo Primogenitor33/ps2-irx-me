@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- `irxme kit` packs everything for a test on a real console, with a self-test that shows its results
+  on the TV.
+- **Fixed: playing from the original disc with Neutrino wrote to address 0**, which a real console may
+  not survive. Use `-cfg=irxme-<game>-disc` there.
+- New function `on_loaded()`.
+
 ## 0.10.0
 
 - **Everything is C++23 now**: loader, core, SDK, plugins, build tool, simulator and tests. Before it was

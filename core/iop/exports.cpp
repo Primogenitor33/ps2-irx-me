@@ -5,7 +5,7 @@
 // Taking one out or moving it would make existing plugins call the wrong function.
 #define NAME(name) #name " "
 static_assert(__builtin_strncmp(IRXME_LIBRARY(NAME), "read write fill read_string patch_code alloc reserve free call call_simple hook "
-	"hook_instruction hook_native unhook temporary_string on_frame dropped_events ", 157) == 0);
+	"hook_instruction hook_native unhook temporary_string on_frame dropped_events on_loaded ", 167) == 0);
 
 #define ENTRY(name) " .word irxme_" #name "\n"
 asm(".text\n .globl irxme_exports\n .type irxme_exports, @object\n irxme_exports:\n"
