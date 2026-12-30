@@ -8,7 +8,9 @@
  * the device first, and passes a stand-in on to Neutrino. Both then share the
  * device through one semaphore.
  *
- * Read only. FAT32 and exFAT, MBR or no partition table. The folder given with
+ * Read only. FAT32 and exFAT, MBR or no partition table, and the PS2's own hard
+ * disk format: APA partitions with PFS. There the folder is looked for in every
+ * PFS partition, the first one that has it is used. The folder given with
  * root= is read once and kept as a list of name hashes, so that looking for a
  * file that isn't there costs no disk access.
  */
@@ -72,6 +74,7 @@ static void on_disconnect(struct block_device *bd)
 /* ---- sectors and clusters ------------------------------------------------ */
 static u32 fat_lba, data_lba, spc, n_clus, root_clus, part;
 static int exfat;
+static int pfs;                          /* clusters are PFS zones then, numbered by their first sector */
 static u8 sec_buf[512] __attribute__((aligned(16)));
 static u32 sec_no = 0xFFFFFFFF;
 
@@ -95,7 +98,7 @@ static u32 next_clus(u32 c)              /* 0 = end */
 	if (!exfat) v &= 0x0FFFFFFF;
 	return v >= 2 && v < n_clus + 2 ? v : 0;
 }
-static u32 clus_lba(u32 c) { return data_lba + (c - 2) * spc; }
+static u32 clus_lba(u32 c) { return pfs ? c : data_lba + (c - 2) * spc; }
 
 static int boot_sector(u32 lba)
 {
@@ -137,6 +140,67 @@ static int mount(void)
 	return 0;
 }
 
+/* ---- the PS2's own format ------------------------------------------------- */
+constexpr int MAX_PARTS = 65;            /* a main partition and what was added to it */
+static u32 parts[MAX_PARTS], apa_next;
+static u32 n_parts;
+
+/* The next partition with a PFS file system. Returns 0 at the end. */
+static int next_pfs(void)
+{
+	u32 at, i, zone;
+	u8 *b;
+	while ((at = apa_next) != 0xFFFFFFFF) {
+		b = cached(at);
+		if (!b || memcmp(b + 4, "APA", 4)) { apa_next = 0xFFFFFFFF; return 0; }
+		apa_next = u32at(b + 8) ? u32at(b + 8) : 0xFFFFFFFF;      /* the last one points to the first */
+		if (u16at(b + 72) != 0x0100 || (u16at(b + 74) & 1)) continue;
+		parts[0] = u32at(b + 64);
+		n_parts = u32at(b + 76) + 1;
+		if (n_parts > MAX_PARTS) continue;
+		b = cached(at + 1);
+		if (!b) continue;
+		for (i = 1; i < n_parts; i++) parts[i] = u32at(b + 8 * (i - 1));
+		b = cached(parts[0] + 8192);
+		if (!b || memcmp(b, "\0SFP", 4)) continue;
+		zone = u32at(b + 16);
+		if (zone < 1024 || zone > 0x20000 || (zone & (zone - 1)) || u16at(b + 36) >= n_parts) continue;
+		spc = zone / 512;
+		root_clus = parts[u16at(b + 36)] + u32at(b + 32) * spc;
+		pfs = 1;
+		return 1;
+	}
+	return 0;
+}
+/* The sector where zone idx of a file begins, 0 if there is none. in_a_row: how many follow. */
+static u32 pfs_zone(u32 inode, u32 idx, u32 *in_a_row)
+{
+	u32 i, last = 114, sub, count, number;
+	u8 *b;
+	for (;;) {
+		for (i = 1; i < last; i++) {             /* the first entry is the inode itself */
+			b = cached(inode + (40 + 8 * i) / 512);
+			if (!b) return 0;
+			b += (40 + 8 * i) & 511;
+			number = u32at(b); sub = u16at(b + 4); count = u16at(b + 6);
+			if (!count || sub >= n_parts) return 0;
+			if (idx < count) { *in_a_row = count - idx; return parts[sub] + (number + idx) * spc; }
+			idx -= count;
+		}
+		b = cached(inode);                       /* the list goes on elsewhere */
+		if (!b) return 0;
+		number = u32at(b + 16); sub = u16at(b + 20); count = u16at(b + 22);
+		if (!count || sub >= n_parts) return 0;
+		inode = parts[sub] + number * spc;
+		last = 123;
+	}
+}
+static u32 pfs_size(u32 inode)
+{
+	u8 *b = cached(inode + 1);               /* byte 984, 64 bits */
+	return !b || u32at(b + 476) ? 0 : u32at(b + 472);
+}
+
 /* ---- names --------------------------------------------------------------- */
 static u32 low(u32 c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
 constexpr u32 H0 = 0x811C9DC5;
@@ -161,7 +225,7 @@ struct Dir { u32 clus, lba, left, contig, pos, size; };
 static void dir_open(Dir *d, u32 clus, u32 contig, u32 size)
 {
 	d->clus = clus; d->lba = clus_lba(clus); d->left = spc; d->contig = contig; d->pos = 0;
-	d->size = contig ? size : 0xFFFFFFFF;
+	d->size = pfs ? pfs_size(clus) : contig ? size : 0xFFFFFFFF;
 }
 static u8 *dir_next(Dir *d)
 {
@@ -184,8 +248,34 @@ static u8 *dir_next(Dir *d)
 /* One entry with its long name. name gets low bytes only; other characters
  * become '?', which no host: path contains. */
 struct Item { char name[256]; u32 clus, size, contig; int is_dir; };
+static int pfs_item(Dir *d, Item *it)
+{
+	u32 lba, run, length, inode, sub, n;
+	u8 *b;
+	while (d->pos < d->size) {
+		lba = pfs_zone(d->clus, (d->pos >> 9) / spc, &run);
+		b = lba ? cached(lba + (d->pos >> 9) % spc) : 0;
+		if (!b) return 0;
+		b += d->pos & 511;
+		inode = u32at(b); sub = b[4]; n = b[5]; length = u16at(b + 6);
+		if ((length & 0xFFF) < 8) return 0;
+		d->pos += length & 0xFFF;
+		if (!n || sub >= n_parts || n + 8 > (length & 0xFFF)) continue;
+		memcpy(it->name, b + 8, n);
+		it->name[n] = 0;
+		if (it->name[0] == '.' && (n == 1 || (n == 2 && it->name[1] == '.'))) continue;
+		it->is_dir = length >> 12 == 1;
+		if (!it->is_dir && length >> 12 != 2) continue;       /* a link or the like */
+		it->clus = parts[sub] + inode * spc;
+		it->contig = 0;
+		it->size = it->is_dir ? 0 : pfs_size(it->clus);
+		return 1;
+	}
+	return 0;
+}
 static int dir_item(Dir *d, Item *it)
 {
+	if (pfs) return pfs_item(d, it);
 	u8 *e;
 	int i, n = 0, lfn = 0;
 	while ((e = dir_next(d))) {
@@ -271,26 +361,36 @@ static void check_chains(void)
 		if (!k) ents[i].contig = 1;
 	}
 }
-static int fs_start(void)
+static int find_root(u32 *clus, u32 *contig, u32 *size)
 {
 	Dir d;
 	char *p = root;
-	u32 clus, contig = 0, size = 0;
-	int n, i, st, found;
-	for (i = 0; !real && i < 500; i++) DelayThread(10000);     /* the drive needs a moment */
-	if (!real) { printf("[irxmefs] no drive\n"); return -1; }
-	if (!mount()) { printf("[irxmefs] %s%d: no FAT32 or exFAT with 512-byte sectors\n", real->name, real->devNr); return -1; }
-	clus = root_clus;
+	int n, found;
+	*clus = root_clus; *contig = *size = 0;
 	while (*p) {
 		while (*p == '/') p++;
 		for (n = 0; p[n] && p[n] != '/'; n++) ;
 		if (!n) break;
-		dir_open(&d, clus, contig, size);
+		dir_open(&d, *clus, *contig, *size);
 		for (found = 0; !found && dir_item(&d, &item); ) found = item.is_dir && same(item.name, p, n);
-		if (!found) { printf("[irxmefs] folder %s not found\n", root); return -1; }
-		clus = item.clus; contig = item.contig; size = item.size;
+		if (!found) return 0;
+		*clus = item.clus; *contig = item.contig; *size = item.size;
 		p += n;
 	}
+	return 1;
+}
+static int fs_start(void)
+{
+	u32 clus, contig = 0, size = 0;
+	int n, i, st, found = 0;
+	for (i = 0; !real && i < 500; i++) DelayThread(10000);     /* the drive needs a moment */
+	if (!real) { printf("[irxmefs] no drive\n"); return -1; }
+	if (mount()) found = find_root(&clus, &contig, &size);
+	else {
+		for (n = 0; !found && next_pfs(); n++) found = find_root(&clus, &contig, &size);
+		if (!n) { printf("[irxmefs] %s%d: no FAT32, exFAT or PS2 partition with 512-byte sectors\n", real->name, real->devNr); return -1; }
+	}
+	if (!found) { printf("[irxmefs] folder %s not found\n", root); return -1; }
 	n = walk(clus, contig, size, 0);
 	if (n) {
 		CpuSuspendIntr(&st);
@@ -298,19 +398,23 @@ static int fs_start(void)
 		CpuResumeIntr(st);
 		if (!ents) { printf("[irxmefs] no memory for %d files\n", n); return -1; }
 		n_ents = walk(clus, contig, size, ents);
-		check_chains();
+		if (!pfs) check_chains();
 	}
-	printf("[irxmefs] %s%d %s, host: is %s, %d files%s%s\n", real->name, real->devNr, exfat ? "exFAT" : "FAT32", root, n_ents,
+	printf("[irxmefs] %s%d %s, host: is %s, %d files%s%s\n", real->name, real->devNr, pfs ? "PFS" : exfat ? "exFAT" : "FAT32", root, n_ents,
 	       n == MAX_FILES ? " (limit reached, some are missing)" : "", clash ? " (two names clash!)" : "");
 	return 1;
 }
 
 /* ---- the "host" device --------------------------------------------------- */
-static struct Fd { Ent *e; u32 pos, clus, idx; } fds[MAX_OPEN];
+static struct Fd { Ent *e; u32 pos, clus, idx, run; } fds[MAX_OPEN];
 static u8 bounce[512] __attribute__((aligned(16)));
 
 static u32 locate(struct Fd *f, u32 idx)
 {
+	if (pfs) {                               /* clus: where the piece from idx on begins, run: its length */
+		if (idx < f->idx || idx - f->idx >= f->run) { f->clus = pfs_zone(f->e->clus, idx, &f->run); f->idx = idx; if (!f->clus) f->run = 0; }
+		return f->clus ? f->clus + (idx - f->idx) * spc : 0;
+	}
 	if (f->e->contig) return f->e->clus + idx;
 	if (idx < f->idx || !f->clus) { f->clus = f->e->clus; f->idx = 0; }
 	while (f->idx < idx) { f->clus = next_clus(f->clus); if (!f->clus) return 0; f->idx++; }
@@ -330,7 +434,8 @@ static int do_read(struct Fd *f, u8 *dst, int len)
 		if (!off && len - done >= 512 && !((u32)(dst + done) & 3)) {
 			n = (len - done) >> 9;
 			if (n > CHUNK) n = CHUNK;
-			if (!f->e->contig && n > spc - in) n = spc - in;
+			if (pfs) { c = (f->run - (sec / spc - f->idx)) * spc - in; if (n > c) n = c; }
+			else if (!f->e->contig && n > spc - in) n = spc - in;
 			if (rd(lba, dst + done, n)) break;
 			n <<= 9;
 		} else {
@@ -354,7 +459,7 @@ static int h_open(iop_file_t *f, const char *name, int flags)
 		if (ents[i].hash != h) continue;
 		for (k = 0, r = -24; k < MAX_OPEN; k++)
 			if (!fds[k].e) {
-				fds[k].e = &ents[i]; fds[k].pos = fds[k].clus = fds[k].idx = 0;
+				fds[k].e = &ents[i]; fds[k].pos = fds[k].clus = fds[k].idx = fds[k].run = 0;
 				f->privdata = &fds[k]; r = 0;
 				break;
 			}

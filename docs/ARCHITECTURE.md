@@ -35,8 +35,8 @@ The pnach makes the game leave a range alone, usually by raising the start of it
 | Offset | |
 |---|---|
 | `0` | Loader, 768 bytes |
-| `0x300` | Agent, the first hooks, its stack: 62 KB |
-| `0xFB00` | Plugins (`alloc`, `reserve`), up to the end |
+| `0x300` | Agent, the first hooks, its stack: 64 KB |
+| `0x10300` | Plugins (`alloc`, `reserve`), up to the end |
 
 If the range lies below `00100000`, the first two are at its top instead: the lower part belongs to Neutrino
 until the game has reset the IOP.
@@ -65,6 +65,17 @@ A hook replaces two instructions with a jump to a generated stub. The stub takes
 slots, saves the complete register set there and continues on the slot's own stack. The
 original runs on the game's stack at the caller's depth, because some game threads have very
 little to spare.
+
+## Plugins in main RAM
+
+A `.ram` file is an EE program, linked for address 0, with a list of the places that contain addresses. The core asks for
+memory, sends the file over in 1 KB pieces and lets the agent add the real address in those places. Afterwards nothing
+of the plugin is left on the IOP. Its patches of the game are kept separate in the file and applied last.
+
+`irxme` checks that list: it links every plugin a second time at another address, applies the list to the first version,
+and stops if the two differ.
+
+The per-frame functions run in the agent thread, which comes before the game's threads. They go on working when the link breaks.
 
 ## When the link breaks
 

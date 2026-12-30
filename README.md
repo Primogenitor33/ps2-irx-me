@@ -55,8 +55,8 @@ Everything is C++23: the loader, the SDK, the plugins, the build tool and the te
 ## Status
 
 Tested on PCSX2 2.6.3 with [Persona 3 FES](games/p3fes#tested) and [Ratchet & Clank](games/rac1#tested); details
-are in their folders. Support for a real console through Neutrino is experimental and has only run in PCSX2.
-Not tested: other PCSX2 versions, a real console.
+are in their folders. Support for a real console through Neutrino is experimental: Ratchet & Clank with mods
+ran on an SCPH-50001, see [Real console](docs/HARDWARE.md). Not tested: other PCSX2 versions and consoles.
 
 ## Credits
 

@@ -24,6 +24,7 @@ u8 *Cpu::address(u32 a, u32 n)
 		fail("EE: bad kernel address {:08x}", a);
 	}
 	if (a >= 0x70000000 && a < 0x70004000) return &scratchpad[a - 0x70000000];
+	if (a == 0x1000F130 || a == 0x1000F180) return &port[a == 0x1000F180 ? 8 : 0];
 	if (a >= 0x20000000 && a < 0x22000000) a -= 0x20000000;
 	if (a < 0x80000 || a >= 0x2000000) fail("EE: TLB miss {:08x}", a);
 	return &memory[a];
@@ -71,6 +72,7 @@ void Cpu::step(Thread &c)
 		case 8: next = low_s; break;
 		case 9: W(rd, X(pc + 8)); next = low_s; break;
 		case 12: c.npc = next; if (!syscall) unknown(); syscall(c); return;
+		case 52: if (r[rs] == r[rt]) fail("trap at {:08x}, a division by zero?", pc); break;
 		case 15: break;
 		case 16: W(rd, c.hi); break;
 		case 17: c.hi = r[rs]; break;
@@ -215,7 +217,7 @@ void Cpu::step(Thread &c)
 		case 35: W(rt, X(get<u32>(a))); break;
 		case 36: W(rt, get<u8>(a)); break;
 		case 37: W(rt, get<u16>(a)); break;
-		case 40: put(a, static_cast<u8>(r[rt])); break;
+		case 40: put(a, static_cast<u8>(r[rt])); if (a == 0x1000F180 && serial) serial(static_cast<char>(r[rt])); break;
 		case 41: put(a, static_cast<u16>(r[rt])); break;
 		case 43: put(a, low_t); break;
 		case 34: W(rt, X(get<u32>(b) << 8 * (3 - k) | (low_t & ((u64{1} << 8 * (3 - k)) - 1)))); break;
@@ -245,7 +247,7 @@ void Cpu::step(Thread &c)
 }
 
 // ---- the machine ------------------------------------------------------------------
-Machine::Machine(fs::path folder) : host(std::move(folder)) {}
+Machine::Machine(fs::path folder) : host(std::move(folder)) {}   // callbacks are set in run()
 void Machine::print(const std::string &s) { log += s; if (verbose) std::cout << s; }
 fs::path Machine::host_path(std::string p) const
 {
@@ -486,6 +488,14 @@ void Machine::iop_step(Thread &t)
 		case 11: result = static_cast<u32>(std::memcmp(memory(a[0]), memory(a[1]), a[2])); break;
 		case 12: std::memmove(memory(a[0]), memory(a[1]), a[2]); result = a[0]; break;
 		case 14: std::memset(memory(a[0]), static_cast<int>(a[1] & 255), a[2]); result = a[0]; break;
+		case 19: {
+			std::vector<u32> args{ a[2], a[3] };
+			for (u32 i = 0; i < 6; i++) args.push_back(iop.word((static_cast<u32>(t.r[29]) & 0x1fffffff) + 16 + 4 * i));
+			std::string made = format(iop, text(a[1]), args);
+			std::strcpy(text(a[0]), made.c_str());
+			result = static_cast<u32>(made.size());
+			break;
+		}
 		case 20: std::strcat(text(a[0]), text(a[1])); result = a[0]; break;
 		case 21: { const char *s = text(a[0]), *p = std::strchr(s, static_cast<char>(a[1])); result = p && a[1] & 255 ? a[0] + static_cast<u32>(p - s) : 0; break; }
 		case 22: result = static_cast<u32>(std::strcmp(text(a[0]), text(a[1]))); break;
@@ -598,6 +608,7 @@ void Machine::interrupt(Thread *)
 }
 void Machine::run(u64 limit, const std::function<bool(Machine &)> &until)
 {
+	ee.serial = [this](char c) { print(std::string(1, c)); };
 	ee.bus = &iop.memory;                          // here, because a Machine can be moved
 	ee.syscall = [this](Thread &t) { ee_syscall(t); };
 	constexpr u64 VBLANK = 400000;

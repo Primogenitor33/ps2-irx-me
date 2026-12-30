@@ -15,12 +15,22 @@ using namespace irxme;
 static const char version[] = {
 #embed "../../VERSION"
 	, 0 };
-constexpr u32 memory_card_text = 0x006B3860;          // "Checking memory card (8MB)", 32 bytes, then 32 for the second line
+// Persona 3 FES: "Checking memory card (8MB)", 32 bytes, then 32 for the second line. Other games: nothing.
+constexpr u32 memory_card_text = game.crc == 0x94A82AAA ? 0x006B3860 : 0;
 constexpr u32 GREEN = 0x40FF40, RED = 0x4040FF, WHITE = 0xE0E0E0, YELLOW = 0x40E0FF, BLUE = 0x501808;
 constexpr int LARGE = 1024 * 1024, BLOCK = 16384;
-static u8 buffer[BLOCK] __attribute__((aligned(64)));
+static u8 *buffer;                                    // only while testing, a game may need the memory
 static int line, failed, seconds = 20;
 static u32 text_in_ee;
+static char a_file[64];                                 // one of the replaced files, to see if it is found
+static bool only_log;                                 // started with "log": show how loading the real mods went
+static char messages[1536];
+static void remember(const char *s)
+{
+	int used = strlen(messages);
+	if (!strncmp(s, "[irxme] ", 8)) s += 8;
+	if (used + strlen(s) < sizeof(messages)) strcpy(messages + used, s);
+}
 
 static void show(int column, int row, const char *s, u32 ink)
 {
@@ -120,8 +130,8 @@ static void module(Context &) { modules = modules + 1; }
 static void background(void *)
 {
 	static char one[40], two[40];
-	bool ours = read_string(one, memory_card_text, sizeof(one)) > 0 && !strcmp(one, "Checking memory card (8MB)");
-	int fd = open("host:test/large.bin", O_RDONLY);
+	bool ours = memory_card_text && read_string(one, memory_card_text, sizeof(one)) > 0 && !strcmp(one, "Checking memory card (8MB)");
+	int fd = only_log ? -1 : open("host:test/large.bin", O_RDONLY);
 	for (int i = 0; i < 160; i++) {                                    // about 40 seconds
 		if (fd >= 0) {
 			int position = i % (LARGE / BLOCK) * BLOCK;
@@ -130,6 +140,7 @@ static void background(void *)
 		}
 		if (ours) {
 			sprintf(one, "IRXME: %d modules, %d frames", modules, frames);
+			if (only_log) strcpy(two, "mods are on"); else
 			sprintf(two, fd >= 0 ? "%d reads, %d errors" : "drive not readable", reads, bad);
 			irxme::write(memory_card_text, one, 32);
 			irxme::write(memory_card_text + 32, two, 32);
@@ -141,6 +152,39 @@ static void background(void *)
 	ExitDeleteThread();
 }
 
+static void countdown();
+static void show_log()
+{
+	constexpr int WIDTH = 46;
+	char s[WIDTH + 1];
+	for (const char *p = messages; *p && line < 19; ) {
+		const char *e = p;
+		while (*e && *e != '\n') e++;
+		bool bad = false, first = true;
+		for (const char *q = p; q < e; q++) bad = bad || !strncmp(q, "not loaded", 10) || !strncmp(q, "failed", 6) || !strncmp(q, "cannot", 6) || !strncmp(q, "warning", 7);
+		while (p < e && line < 19) {
+			int n = 0, room = first ? WIDTH : WIDTH - 2;
+			for (; n < room && p + n < e; n++) s[n] = p[n] >= 'a' && p[n] <= 'z' ? p[n] - 32 : p[n];
+			s[n] = 0;
+			show(first ? 0 : 2, line++, s, bad ? RED : WHITE);
+			p += n;
+			first = false;
+		}
+		p = *e ? e + 1 : e;
+	}
+	line++;
+	if (a_file[0]) {
+		char t[96];
+		strcpy(t, "host:"); strcat(t, a_file);
+		int fd = open(t, O_RDONLY), n = -1;
+		if (fd >= 0) { n = lseek(fd, 0, SEEK_END); close(fd); }
+		sprintf(t, n < 0 ? "%s: NOT THERE" : "%s: %d BYTES", a_file, n);
+		show(0, line++, t, n < 0 ? RED : GREEN);
+	}
+	show(0, line++, "TAKE A PHOTO OF THIS SCREEN.", YELLOW);
+	countdown();
+}
+
 static void run()
 {
 	char s[64], rom[20] = "?";
@@ -150,10 +194,14 @@ static void run()
 	if (int fd = open("rom0:ROMVER", O_RDONLY); fd >= 0) { int n = ::read(fd, rom, 14); close(fd); rom[n > 0 ? n : 0] = 0; }
 	sprintf(s, "PS2-IRX-ME %s", version);
 	for (char *c = s; *c; c++) if (*c == '\n' || *c == '\r') *c = 0;
-	show(0, 0, s, YELLOW); show(strlen(s) + 1, 0, "HARDWARE TEST", YELLOW);
+	show(0, 0, s, YELLOW); show(strlen(s) + 1, 0, only_log ? "LOADING THE MODS" : "HARDWARE TEST", YELLOW);
 	sprintf(s, "%s  CONSOLE %s", game.id, rom);
 	show(0, 1, s, WHITE);
 	line = 3;
+	if (only_log) {
+		show_log();
+		return;
+	}
 	result(true, "LOADER, CORE AND SCREEN");
 	result(memory(), "READ AND WRITE GAME MEMORY");
 	result(call(ee::plain, 5, 1.5f) == 18, "CALL A FUNCTION");
@@ -181,12 +229,20 @@ static void run()
 	show(0, line++, s, failed ? RED : GREEN);
 	show(0, line++, "TAKE A PHOTO OF THIS SCREEN.", YELLOW);
 	printf("[hwtest] result: %d failed\n", failed);
+	countdown();
+}
+static void countdown()
+{
+	char s[64];
 	for (int i = seconds; i > 0; i--) {                               // the core gives up after 10 s of silence
 		sprintf(s, "THE GAME STARTS IN %d SECONDS  ", i);
 		show(0, line, s, WHITE);
 		DelayThread(1000000);
 	}
-	hook(game.load_module_hook, module);
+	call(ee::screen_start, 0);                                         // leave a black picture
+
+	if (only_log && !memory_card_text) return;                         // nowhere to show anything later
+	hook(game.any_module_load(), module);
 	on_frame(frame);
 	iop_thread_t t{};
 	t.attr = TH_C; t.thread = background; t.stacksize = 0x1000; t.priority = 60;
@@ -196,5 +252,8 @@ static void run()
 IRXME_PLUGIN("hwtest", 1, 0)
 {
 	for (int i = 1; i < argc; i++) if (!strncmp(argv[i], "wait=", 5)) seconds = strtol(argv[i] + 5, nullptr, 10);
+		else if (!strncmp(argv[i], "file=", 5)) strncpy(a_file, argv[i] + 5, sizeof(a_file) - 1);          // argv is gone after this
+		else if (!strcmp(argv[i], "log")) { only_log = true; on_message(remember); }
+	if (!only_log && !(buffer = static_cast<u8 *>(AllocSysMemory(0, BLOCK, nullptr)))) return MODULE_NO_RESIDENT_END;
 	return on_loaded(run) < 0 ? MODULE_NO_RESIDENT_END : MODULE_RESIDENT_END;
 }

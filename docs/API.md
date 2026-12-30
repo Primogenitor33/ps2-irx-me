@@ -41,7 +41,7 @@ uncached mirrors, the scratchpad and the hardware registers.
 | `int reserve(u32 addr, u32 size)` | Claim a fixed range. `ERR_FULL` if any of it is taken |
 | `int free(u32 addr)` | Release a block from either |
 
-`game.heap_end() - game.heap()` bytes in total (961 KB in Persona 3 FES, 365 KB in Ratchet & Clank). The core takes
+`game.heap_end() - game.heap()` bytes in total (959 KB in Persona 3 FES, 363 KB in Ratchet & Clank). The core takes
 some of it when plugins need more hooks, see [Limits](#limits).
 
 ## Calling game functions
@@ -98,7 +98,7 @@ gone then, and functions may have moved. This is for games whose description has
 | Function | |
 |---|---|
 | `int on_code_change(void (*cb)(u32 result))` | Calls `cb` now, and again each time new code is in place and hasn't run yet. Hooks in the replaced part have been removed by then. `result` is what the game's code loader returned, 0 the first time |
-| `u32 find(u32 from, u32 to, const Pattern (&pattern)[N])` | Looks for instructions, returns their address or 0. `Pattern` is `{ word, mask }`; without a mask the whole word has to match. At most 32 words. Works in every game |
+| `u32 find(u32 from, u32 to, const Pattern (&pattern)[N])` | Looks for instructions, returns their address or 0. `Pattern` is `{ word, mask }`; without a mask the whole word has to match. At most 32 words. It sees the game's own code also where other plugins have hooks. Works in every game |
 
 ```cpp
 static void find_it(u32)
@@ -110,6 +110,9 @@ IRXME_PLUGIN("mymod", 1, 0) { on_code_change(find_it); return MODULE_RESIDENT_EN
 ```
 
 ## After loading
+
+`void on_message(void (*cb)(const char *text))` passes on what the core says about loading plugins. Only a module that
+Neutrino loads is there early enough; the hardware test uses it.
 
 `int on_loaded(void (*cb)())` calls `cb` once when every plugin has been loaded and before the game
 continues.
@@ -152,6 +155,24 @@ edits. Always called as `install(ee::payload)`, with `ee.hpp` from the build.
 | `ERR_ARG` | Bad argument |
 | `ERR_FULL` | Out of hooks, blocks or memory, or the range is taken |
 | `ERR_BUSY` | Another hook sits on top |
+
+## Plugins in main RAM
+
+For [`.ram` plugins](PLUGIN_GUIDE.md#plugins-in-main-ram), from `irxme_ram.hpp`. The macros under [EE side](#ee-side) work
+there as well, except `IRXME_EE_SLOT`, `IRXME_EE_ADDRESS`, `IRXME_EXPORT` and `IRXME_SHARED`, which they don't need.
+
+| | |
+|---|---|
+| `IRXME_RAM_PLUGIN("name") { }` | Runs once, before the game continues |
+| `IRXME_EVERY_FRAME { }` | Optional. Once per vertical blank, between two moments of the game. Keep it short |
+| `IRXME_CODE_CHANGE { }` | Optional. At the start and after the game [replaced its code](#games-that-replace-their-own-code). `result` is what the game's code loader returned, 0 at the start |
+| `hook(addr, function, original_slot)` | Replace a game function. Only in `IRXME_RAM_PLUGIN` and `IRXME_CODE_CHANGE`; placed when that function ends. At most 64 per run, or `IRXME_MAX_REQUESTS` if you define it before the include. The slot may be left out |
+| `print(format, ...)` | To the log. `%d %u %x %c %s`, with a width such as `%08x`. No floats |
+| `find(from, to, pattern)` | As above |
+| `write_code(addr, words)` | Change the game's instructions |
+| `argument(n)`, `argument(n, otherwise)` | Word `n` after the file name in `plugins.txt`, as text or as a number |
+
+A hook that can't be placed is reported in the log. Hooks can't be removed again.
 
 ## EE side
 

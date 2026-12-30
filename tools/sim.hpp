@@ -44,6 +44,8 @@ public:
 	bool loose = false;                            // the original patch stores 8 bytes unaligned; PCSX2 allows it
 	std::function<bool()> lossy;                   // PCSX2 drops EE writes while the IOP's cache is isolated
 	std::function<void(Thread &)> syscall;
+	std::function<void(char)> serial;              // EE: what is sent to the debug port
+	alignas(4) u8 port[16] = {};
 	std::set<u32> unaligned;                       // where a thread switch would damage $gp
 
 	Cpu(bool is_ee, std::size_t size) : ee(is_ee), memory(size), scratchpad(is_ee ? 0x4000 : 0), status(is_ee ? 0x70010011 : 0),

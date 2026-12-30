@@ -37,6 +37,9 @@ enum Op : unsigned int {
 	OP_FORGET,                                    // a0=from a1=to: replaced area. Gives up hooks whose place holds other code now
 	OP_GONE,                                      // a0=first id -> r0: bit for each of 32 hooks that is not in use
 	OP_GROW,                                      // a0=memory for another part of the hook table a1=number of slots behind it
+	OP_RELOCATE,                                  // a0=image a1=iop RamRelocation[] a2=count
+	OP_PLACE,                                     // a0=list of patches in EE memory or 0. Also flushes the caches
+	OP_ATTACH,                                    // a0=RamInfo of a plugin that is ready to run
 };
 
 // Every API call returns these as negative ints.

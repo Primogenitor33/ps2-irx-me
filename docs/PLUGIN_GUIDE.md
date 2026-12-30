@@ -126,11 +126,59 @@ everywhere, and `irxme::game` is not available to it:
 | React to something that happens now and then | `hook` |
 | Keep a value pinned, check something every frame | `on_frame` |
 | Hook something that runs many times per frame | `hook_native` with EE code |
+| Change how the game plays, or save IOP memory | [A plugin in main RAM](#plugins-in-main-ram) |
 | Port a pnach with code caves | [EE code with `IRXME_PATCH`](PORTING_PNACH.md) |
 
 A callback costs a round trip between the processors, probably some tenths of a
 millisecond. That is nothing for a file open, and far too much for something called a
 thousand times per frame.
+
+## Plugins in main RAM
+
+A console has little IOP memory left once a game runs: about 30 KB in Ratchet & Clank from disc. Main RAM has much
+more room, so if your plugin mainly changes what the game does, let it live there. It takes **no IOP memory at all**,
+its hooks cost next to nothing, and it needs no `IRXME_EE_SLOT`: the loader finds a place for it.
+
+```bash
+cp -r plugins/ram_template plugins/mymod
+```
+
+Its code is in `ee/` and there is no `.cpp` outside that folder. That is what makes it a main RAM plugin.
+
+<!-- test:ram ee/mymod.cpp -->
+```cpp
+#include <irxme_ram.hpp>
+#include <p3fes/p3fes.hpp>
+using namespace irxme;
+
+static int opened, frames, limit;
+
+IRXME_ORIGINAL(void *, original_open, const char *, void *, int);
+static void *my_open(const char *name, void *dir, int mode)
+{
+	if (opened++ < limit) print("[mymod] %s\n", name);
+	return original_open(name, dir, mode);
+}
+
+IRXME_RAM_PLUGIN("mymod")            // runs once, before the game continues
+{
+	limit = argument(0, 20);         // "mymod.ram 50" in plugins.txt; 20 without a number
+	hook(p3f::cvFsOpen, my_open, original_open_slot);
+}
+
+IRXME_EVERY_FRAME                    // optional
+{
+	if (++frames == 600) print("[mymod] %d files so far\n", opened);
+}
+```
+
+`./irxme plugin` builds `mymod.ram`. It goes to the same folder as the others, with a line in `plugins.txt`. Both kinds
+can be mixed. List `.ram` plugins **after** older mods that write their code to a fixed address: the core picks a free
+place for a `.ram`, and it can only see what is loaded already.
+
+It runs on the EE, so game memory is yours to use directly: `IRXME_VARIABLE(int, 0x0077F494) = 5;`. The rules of the
+next section apply too. What it can't do: open files, start IOP threads, or use the IOP side of the SDK. Those need
+an `.irx`. All functions are in the [API reference](API.md#plugins-in-main-ram).
 
 ## EE code
 

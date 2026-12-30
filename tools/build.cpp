@@ -1,5 +1,7 @@
 // Compiles and links everything that runs on the PS2.
 #include "tool.hpp"
+#include <irxme/ram.hpp>
+#include <functional>
 #include <algorithm>
 #include <future>
 #include <regex>
@@ -339,13 +341,136 @@ inline constexpr irxme::Payload payload{{ {:#010x}, {}, image, patches }};
 {}}}
 )", words, base, image.size(), names));
 }
-void build_plugin(const Entry &e, const fs::path &source, const fs::path &out)
+// ---- plugins that live in main RAM ------------------------------------------------
+// The core puts them wherever there is room, so the file says which words depend on
+// that. The linker keeps its own list, and to be sure that ours is right, the plugin
+// is linked for a second address and compared with what the core would make of it.
+static std::vector<irxme::RamRelocation> relocations(const Elf &elf, const std::string &name, u32 base, const std::function<u32(u32)> &place)
+{
+	std::vector<irxme::RamRelocation> out;
+	std::span<const u8> d = elf.data;
+	for (auto &s : elf.sections) {
+		if (s.type != 4 && s.type != 9) continue;            // RELA, REL
+		auto &code = elf.sections.at(s.info);
+		if (!(code.flags & 2)) continue;
+		struct Item { u32 at, symbol, type; };
+		std::vector<Item> list;
+		for (u32 i = 0; i < s.size; i += s.entry) list.push_back({ at<u32>(d, s.offset + i), at<u32>(d, s.offset + i + 4) >> 8, d[s.offset + i + 4] });
+		auto word = [&](u32 a) { return at<u32>(d, code.offset + a - code.address); };
+		for (std::size_t i = 0; i < list.size(); i++) {
+			auto [a, symbol, type] = list[i];
+			const u16 section = elf.symbols.at(symbol).section;
+			if (!section || section == 0xfff1 || elf.sections.at(section).name != ".text") continue;   // a fixed address in the game
+			const u32 w = word(a), where = place(a);
+			u32 target;
+			if (type == 2) { target = w; type = irxme::RAM_WORD; }
+			else if (type == 4) { target = (w & 0x03FFFFFF) << 2 | (a & 0xF0000000); type = irxme::RAM_JUMP; }
+			else if (type == 6) { target = w & 0xFFFF; type = irxme::RAM_LOW; }
+			else if (type == 5) {
+				auto low = std::find_if(list.begin() + i, list.end(), [&](auto &x) { return x.type == 6 && x.symbol == symbol; });
+				if (low == list.end()) fail("{}: %hi without a matching %lo at {:08X}", name, a);
+				target = (w << 16) + static_cast<u32>(static_cast<std::int16_t>(word(low->at)));
+				type = irxme::RAM_HIGH;
+			} else if (type == 10 || type == 0) continue;        // a branch within the code
+			else fail("{}: relocation type {} at {:08X} is not supported", name, type, a);
+			out.push_back({ where | type, target - base });
+		}
+	}
+	return out;
+}
+static void relocate(Bytes &image, u32 base, const std::vector<irxme::RamRelocation> &list)
+{
+	for (auto &r : list) {
+		const std::size_t i = r.where & ~3u;
+		u32 w = at<u32>(image, i);
+		const u32 t = base + r.target;
+		switch (r.where & 3) {
+		case irxme::RAM_WORD: w = t; break;
+		case irxme::RAM_JUMP: w = (w & 0xFC000000) | (t >> 2 & 0x03FFFFFF); break;
+		case irxme::RAM_HIGH: w = (w & 0xFFFF0000) | ((t + 0x8000) >> 16); break;
+		default: w = (w & 0xFFFF0000) | (t & 0xFFFF);
+		}
+		std::memcpy(&image[i], &w, 4);
+	}
+}
+static fs::path build_ram(const Entry &e, const std::vector<fs::path> &files, const fs::path &work, const std::string &name, const fs::path &out)
+{
+	std::set<std::string> patches;
+	Words objects;
+	bool any = false;
+	for (auto &f : files) {
+		fs::path o = work / ("ee_" + f.stem().string() + ".o");
+		compile_for_game(e, f, o);
+		any |= load_text(f).find("#define IRXME_ANY_GAME") != std::string::npos;
+		for (auto &s : Elf(load(o)).sections) {
+			if (s.name.starts_with(".at.")) patches.insert(s.name);
+			if (s.name == ".first") fail("{}: IRXME_FIRST_VARIABLES needs a fixed address, which a plugin in main RAM doesn't have", name);
+			if ((s.flags & 2) && s.align > 64) fail("{}: a variable is aligned to {} bytes, at most 64 are possible", name, s.align);
+		}
+		objects.push_back(o.string());
+	}
+	struct Linked { Bytes file; u32 image, memory, patches; std::vector<irxme::RamRelocation> list; u32 info; };
+	auto build = [&](u32 base, const char *which) {
+		std::string script = std::format("SECTIONS {{\n\t. = {:#x};\n\t.text : {{ {} . = ALIGN(16); __image_end = .; *(.bss .bss.* .sbss* COMMON) . = ALIGN(16); }}\n", base, CONTENT);
+		for (auto &p : patches) script += std::format("\t{0} 0x{1} : {{ *({0}) }}\n", p, p.substr(4));
+		Elf elf = link(GAME_LD + Words{ "--emit-relocs" } + objects, script + DISCARD + "}\n", work / (std::string(which) + ".elf"));
+		const Elf::Section *text = elf.section(".text");
+		if (!text) fail("{}: no code", name);
+		Linked l;
+		l.memory = text->size;
+		l.image = elf.symbol("__image_end") - base;
+		l.file = elf.contents(*text);
+		l.file.resize(l.image);
+		for (std::size_t i = 0; i + 4 <= l.file.size(); i += 4)
+			if (u32 w = at<u32>(l.file, i); w >> 16 == 0x27BD && w % 16)
+				say("warning: {}: $sp is changed by {}. Anything but a multiple of 16 can freeze the game", name, static_cast<std::int16_t>(w));
+		std::map<u32, u32> moved;                             // address in the game -> offset in the file
+		auto number = [&](u32 v) { for (int i = 0; i < 4; i++) l.file.push_back(static_cast<u8>(v >> 8 * i)); };
+		u32 previous_end = 0;
+		for (auto &p : patches) {
+			auto *s = elf.section(p);
+			if (!s || !s->size) continue;
+			if (s->address % 4 || s->size % 4) fail("{}: patch {} must consist of whole words", name, p.substr(4));
+			if (s->address < previous_end) fail("{}: patches overlap at {:08X}", name, s->address);
+			previous_end = s->address + s->size;
+			number(s->address); number(s->size);
+			for (u32 i = 0; i < s->size; i += 4) moved[s->address + i] = static_cast<u32>(l.file.size()) + i;
+			Bytes b = elf.contents(*s);
+			l.file.insert(l.file.end(), b.begin(), b.end());
+		}
+		if (!moved.empty()) { number(0); number(0); }
+		l.patches = static_cast<u32>(l.file.size()) - l.image;
+		l.list = relocations(elf, name, base, [&](u32 a) { return moved.contains(a) ? moved[a] : a - base; });
+		l.info = elf.symbol("irxme_ram_info") - base;
+		return l;
+	};
+	const Linked a = build(0x00912340, "ram"), b = build(0x01A3FFC0, "check");
+	Bytes again = a.file;
+	relocate(again, 0x01A3FFC0, a.list);
+	if (again != b.file || a.memory != b.memory) fail("{}: internal error, the plugin would not work at another address", name);
+
+	irxme::RamFile h{};
+	h.magic = irxme::RAM_MAGIC; h.api = irxme::RAM_API;
+	if (!any) std::strncpy(h.game, e.game.id, sizeof(h.game) - 1);
+	h.image = a.image; h.memory = a.memory; h.patches = a.patches; h.info = a.info;
+	h.relocations = static_cast<u32>(a.list.size());
+	Bytes file(sizeof(h));
+	std::memcpy(file.data(), &h, sizeof(h));
+	file.insert(file.end(), a.file.begin(), a.file.end());
+	auto *r = reinterpret_cast<const u8 *>(a.list.data());
+	file.insert(file.end(), r, r + a.list.size() * sizeof(a.list[0]));
+	save(out / (name + ".ram"), file);
+	return out / (name + ".ram");
+}
+// Returns the file: <name>.irx, or <name>.ram if it lives in main RAM only.
+fs::path build_plugin(const Entry &e, const fs::path &source, const fs::path &out)
 {
 	std::string name = fs::weakly_canonical(source).filename().string();
 	auto files = sources(source), ee = sources(source / "ee");
-	if (files.empty()) fail("{}: no .cpp files", source.string());
+	if (files.empty() && ee.empty()) fail("{}: no .cpp files", source.string());
 	fs::path work = out / "obj" / name;
 	fs::create_directories(work);
+	if (files.empty()) return build_ram(e, ee, work, name, out);
 	if (!ee.empty()) payload(e, ee, work, name);
 	std::vector<fs::path> objects;
 	for (auto &f : files) {
@@ -355,6 +480,7 @@ void build_plugin(const Entry &e, const fs::path &source, const fs::path &out)
 		compile(iop_flags(e) + Words{ "-I" + work.string(), "--embed-dir=" + work.string() }, f, objects.back());
 	}
 	link_irx(e, objects, out / (name + ".irx"));
+	return out / (name + ".irx");
 }
 
 // ---- a whole game -----------------------------------------------------------------
@@ -366,7 +492,7 @@ static std::map<std::string, fs::path> plugins(const Entry &e)
 	std::map<std::string, fs::path> m;
 	for (auto &d : { root() / "games" / e.game.id / "plugins", root() / "plugins" })
 		if (fs::is_directory(d))
-			for (auto &p : fs::directory_iterator(d)) if (fs::exists(p.path() / "main.cpp")) m.try_emplace(p.path().filename().string(), p.path());
+			for (auto &p : fs::directory_iterator(d)) if (fs::exists(p.path() / "main.cpp") || fs::is_directory(p.path() / "ee")) m.try_emplace(p.path().filename().string(), p.path());
 	return m;
 }
 static void place(const fs::path &from, const fs::path &to)
@@ -404,8 +530,8 @@ void build_game(const Entry &e)
 	});
 	for (auto &[name, path] : plugins(e))
 		start([&, name, path] {
-			build_plugin(e, path, b / "plugins");
-			place(b / "plugins" / (name + ".irx"), next / (name + ".irx"));
+			fs::path file = build_plugin(e, path, b / "plugins");
+			place(file, next / file.filename());
 		});
 	if (g.has_neutrino())
 		start([&] {
@@ -455,6 +581,7 @@ void build_tests(const Entry &e)
 	build_plugin(e, root() / "test/testplug", b);
 	build_plugin(e, root() / "test/anyplug", b);
 	build_plugin(e, root() / "test/bigplug", b);
+	build_plugin(e, root() / "test/ramplug", b);
 	if (fs::path t = root() / "hwtest" / e.game.id; fs::exists(t)) build_plugin(e, t, b / "hwtest");   // only to see that it still compiles
 	for (auto &other : all_games)                             // a plugin that must be refused
 		if (&other != &e) { build_plugin(other, root() / "plugins/template", b / "wrong"); break; }

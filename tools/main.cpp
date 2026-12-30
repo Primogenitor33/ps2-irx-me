@@ -79,7 +79,7 @@ static void release()
 		// The general hostfs replaces modules by name, which not every game has.
 		bool files = e.game.load_module_hook || fs::exists(root() / "games" / id / "plugins/hostfs");
 		if (files) fs::copy(dist / "next_to_game/irxme" / id / "hostfs.irx", h);
-		save(h / "plugins.txt", std::string("# One plugin per line: file.irx [args]\r\n") + (files ? "hostfs.irx\r\n" : ""));
+		save(h / "plugins.txt", std::string("# One plugin per line: file [args]\r\n") + (files ? "hostfs.irx\r\n" : ""));
 		for (auto f : { "docs/INSTALL.md", "CHANGELOG.md", "LICENSE" }) fs::copy(root() / f, w);
 		if (fs::path r = root() / "games" / id / "README.md"; fs::exists(r)) fs::copy(r, w / "GAME.md");
 		fs::path zip = out / std::format("ps2-irx-me-{}-{}.zip", version, id);
@@ -117,8 +117,7 @@ static int command(const std::vector<std::string> &a)
 	} else if (what == "plugin" && a.size() >= 2) {
 		const Entry &e = find_game(option("--game").value_or(all_games.front().game.id));
 		fs::path source = a[1], out = option("--out").value_or((source / "build" / e.game.id).string());
-		build_plugin(e, source, out);
-		say("{}", (out / (fs::weakly_canonical(source).filename().string() + ".irx")).string());
+		say("{}", build_plugin(e, source, out).string());
 	} else if (what == "check" && a.size() == 3) return check_game(find_game(a[1]).game, a[2]) ? 0 : 1;
 	else if (what == "disc") return disc_command(rest);
 	else if (what == "stand-in" && a.size() == 2) build_stand_in(find_game(a[1]));

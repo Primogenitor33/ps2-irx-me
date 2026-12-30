@@ -8,6 +8,7 @@
 // called from here always sees the game's own $gp.
 #include <irxme/current.hpp>
 #include <irxme/protocol.hpp>
+#include <irxme/ram.hpp>
 using namespace irxme;
 
 using u8 = unsigned char;
@@ -322,16 +323,118 @@ static int do_grow(u32 at, u32 n)
 	irq_restore(st);
 	return 0;
 }
+/* The word the game has at a, also if it is one of the two that hooks replaced. */
+static u32 original_word(u32 a)
+{
+	Desc *d;
+	u32 i, k, w = 0, turns = 0;                              /* limited: the same function may be hooked in twice */
+	for (k = 0; k < 2; k++) {
+		u32 jump = *(volatile u32 *)(a - 4 * k);
+		bool found = false;
+		for (i = 0; (d = hook_at(i)); i++)               /* stacked hooks: each knows what was there before it */
+			if (d->live && d->addr == a - 4 * k && jump_of(d) == jump && turns++ < 256) { jump = d->orig[0]; w = d->orig[k]; found = true; i = ~0u; }
+		if (found) return w;
+	}
+	return *(volatile u32 *)a;
+}
+static u32 look_for(u32 from, u32 to, const void *pattern, u32 count)
+{
+	const u32 *p = (const u32 *)pattern;
+	u32 i, k, at, end, best = 0;
+	Desc *d;
+	if (!count || (from & 3) || to <= from || !ee_ok(from, to - from) || to - from < count * 4) return 0;
+	end = to - count * 4;
+	for (at = from; at <= end; at += 4) {
+		for (i = 0; i < count && !((((volatile u32 *)at)[i] ^ p[2 * i]) & p[2 * i + 1]); i++) ;
+		if (i == count) { best = at; break; }
+	}
+	/* Another plugin's hook may sit in what we look for: try around each of them as if it weren't there. */
+	for (k = 0; (d = hook_at(k)); k++) {
+		if (!d->live || d->addr + 4 < from || d->addr >= to) continue;
+		for (at = d->addr - (count - 1) * 4; at != d->addr + 8; at += 4) {
+			if (at < from || at > end || (best && at >= best)) continue;
+			for (i = 0; i < count && !((original_word(at + 4 * i) ^ p[2 * i]) & p[2 * i + 1]); i++) ;
+			if (i == count) best = at;
+		}
+	}
+	return best;
+}
 static u32 do_find(u32 from, u32 to, u32 list, u32 count)
 {
 	static u32 p[2 * MAX_PATTERN];
-	u32 i;
-	if (!count || count > MAX_PATTERN || (from & 3) || to <= from || !ee_ok(from, to - from)) return 0;
+	if (count > MAX_PATTERN) return 0;
 	iop_copy(list, (u32)p, count * 8, 0);
-	for (; from + count * 4 <= to; from += 4) {
-		for (i = 0; i < count && !((((volatile u32 *)from)[i] ^ p[2 * i]) & p[2 * i + 1]); i++) ;
-		if (i == count) return from;
+	return look_for(from, to, p, count);
+}
+
+/* ---- plugins that live in main RAM ------------------------------------- */
+static void put_char(char c)
+{
+	while (*(volatile u32 *)0x1000F130 & 0x8000) ;       /* the serial port, PCSX2 shows it in its log */
+	*(volatile u8 *)0x1000F180 = c;
+}
+static void ram_print(const char *f, const u32 *v, u32 n)
+{
+	u32 used = 0;
+	for (; *f; f++) {
+		if (*f != '%') { put_char(*f); continue; }
+		char pad = ' ', digits[12];
+		int width = 0, k = 0;
+		if (*++f == '0') { pad = '0'; f++; }
+		for (; *f >= '0' && *f <= '9'; f++) width = width * 10 + *f - '0';
+		if (!*f) return;
+		if (*f == '%') { put_char('%'); continue; }
+		u32 x = used < n ? v[used] : 0;
+		used++;
+		if (*f == 'c') { put_char(x); continue; }
+		if (*f == 's') { for (const char *t = x ? (const char *)x : "(null)"; *t; t++) put_char(*t); continue; }
+		const u32 base = *f == 'x' ? 16 : 10;
+		const bool minus = *f == 'd' && (s32)x < 0;
+		if (minus) { x = -x; put_char('-'); width--; }
+		do digits[k++] = "0123456789abcdef"[x % base]; while (x /= base);
+		for (; width > k; width--) put_char(pad);
+		while (k) put_char(digits[--k]);
 	}
+}
+static void ram_write_code(u32 to, const void *from, u32 bytes)
+{
+	for (u32 i = 0; i < bytes; i++) ((volatile u8 *)to)[i] = ((const u8 *)from)[i];
+	flush_code();
+}
+static const RamApi ram_api{ ram_print, look_for, ram_write_code };
+static RamInfo *ram_frames;
+
+static void do_relocate(u32 image, u32 list, u32 count)
+{
+	RamRelocation r;
+	for (; count; count--, list += sizeof(r)) {
+		iop_copy(list, (u32)&r, sizeof(r), 0);
+		volatile u32 *w = (volatile u32 *)(image + (r.where & ~3u));
+		const u32 t = image + r.target;
+		switch (r.where & 3) {
+		case RAM_WORD: *w = t; break;
+		case RAM_JUMP: *w = (*w & 0xFC000000) | (t >> 2 & 0x03FFFFFF); break;
+		case RAM_HIGH: *w = (*w & 0xFFFF0000) | ((t + 0x8000) >> 16); break;
+		case RAM_LOW:  *w = (*w & 0xFFFF0000) | (t & 0xFFFF); break;
+		}
+	}
+}
+static int do_place(const u32 *p)
+{
+	for (const u32 *q = p; q && q[0]; q += 2 + q[1] / 4) if (!ee_ok(q[0], q[1])) return ERR_FAULT;
+	for (; p && p[0]; p += 2 + p[1] / 4)
+		for (u32 i = 0; i < p[1] / 4; i++) ((volatile u32 *)p[0])[i] = p[2 + i];
+	flush_code();
+	return 0;
+}
+static int do_attach(RamInfo *i)
+{
+	RamInfo **last = &ram_frames;
+	i->api = &ram_api;
+	i->next = nullptr;
+	if (!i->frame) return 0;
+	while (*last) last = &(*last)->next;
+	*last = i;
 	return 0;
 }
 
@@ -374,6 +477,15 @@ static void do_request(int c, u32 stack)
 		break;
 	case OP_FIND:
 		r[0] = do_find(a[0], a[1], a[2], a[3]);
+		break;
+	case OP_RELOCATE:
+		do_relocate(a[0], a[1], a[2]);
+		break;
+	case OP_PLACE:
+		r[0] = do_place((const u32 *)a[0]);
+		break;
+	case OP_ATTACH:
+		r[0] = do_attach((RamInfo *)a[0]);
 		break;
 	case OP_FORGET:
 		do_forget(a[0], a[1]);
@@ -477,6 +589,7 @@ static void agent(void *)
 	u32 n = 0, last, missed = 0;
 	for (;;) {
 		kernel(WaitSema, vsema);
+		for (RamInfo *i = ram_frames; i; i = i->next) i->frame();   /* these need no IOP */
 		if (!link_up()) continue;
 		iop_wr(MB(vblank), ++n);
 		if (slot_misses != missed) iop_wr(MB(missed), missed = slot_misses);

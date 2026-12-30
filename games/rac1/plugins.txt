@@ -1,4 +1,4 @@
-# Loaded in order. One per line: file.irx [args]. Lines starting with # are ignored.
-# Replacing files is not possible in this game yet.
-bolts.irx 10
+# Loaded in order. One per line: file [args]. Lines starting with # are ignored.
+#hostfs.irx
+#ram_template.ram
 #template.irx

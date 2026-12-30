@@ -22,7 +22,7 @@ const Entry &find_game(std::string_view id);
 struct Folders { fs::path build, dist; };
 Folders folders(const Entry &);
 void build_game(const Entry &);
-void build_plugin(const Entry &, const fs::path &source, const fs::path &out);
+fs::path build_plugin(const Entry &, const fs::path &source, const fs::path &out);
 void build_tests(const Entry &);                   // stand-in programs and test plugins
 void build_stand_in(const Entry &);                // the same as programs for PCSX2
 std::string align_stack(const std::string &assembly, const std::string &file);

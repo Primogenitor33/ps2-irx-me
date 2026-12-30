@@ -37,7 +37,7 @@ For a [real console](HARDWARE.md), fill in `neutrino`:
 ## Making room in memory
 
 **Try this first:** `00095000`-`00100000` lies below the program and is left over from the console's start-up. Most
-games don't touch it. It leaves 365 KB for plugins and needs no patch. Look for code that uses addresses in
+games don't touch it. It leaves 363 KB for plugins and needs no patch. Look for code that uses addresses in
 there, and let a plugin fill it with a pattern and watch it while you play. If you need more room, read on.
 
 Most games give everything after the program to their heap. The start-up code passes the

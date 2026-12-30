@@ -12,7 +12,7 @@ and programs that start everything from uLaunchELF. `--neutrino` is an unpacked 
 
 | | |
 |---|---|
-| [`INSTRUCTIONS.md`](INSTRUCTIONS.md) | For the person at the console. `README.txt` in the kit |
+| [`INSTRUCTIONS-p3fes.md`](INSTRUCTIONS-p3fes.md) | For the person at the console. `README.txt` in the kit |
 | `p3fes/` | The self-test for Persona 3 FES. Another game needs a folder of its own |
 | `start/` | The program that starts Neutrino with options from a text file |
 

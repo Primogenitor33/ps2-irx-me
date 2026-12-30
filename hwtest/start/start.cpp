@@ -3,9 +3,10 @@
 // one option per line, and starts "neutrino/neutrino.elf" in the same folder.
 #include <cstring>
 #include <debug.h>
-#include <elf-loader.h>
 #include <fcntl.h>
+#include <iopheap.h>
 #include <kernel.h>
+#include <loadfile.h>
 #include <sbv_patches.h>
 #include <sifrpc.h>
 #include <unistd.h>
@@ -18,6 +19,35 @@ static char self[256], file[300], text[2048];
 	scr_printf("\n\n   PS2-IRX-ME starter\n\n   %s\n   %s\n\n   Take a photo of this, then switch the console off.\n", what, detail);
 	SleepThread();
 	for (;;) ;
+}
+
+/* Neutrino's only segment lies near the end of memory, so it can be put in place from here. PS2SDK's LoadELFFromFile() has the I/O processor read
+ * the file and has been seen to hang there on a console, with a green screen. */
+static u32 load(const char *name)
+{
+	static u8 image[NEUTRINO_SIZE + 64] __attribute__((aligned(64)));
+	int fd = open(name, O_RDONLY), n = 0, r = 1;
+	if (fd < 0) stop("This file is missing or can't be read:", name);
+	while (r > 0 && n < (int)sizeof(image)) {
+		r = read(fd, image + n, 16384 < sizeof(image) - n ? 16384 : sizeof(image) - n);
+		if (r > 0) n += r;
+		scr_printf(".");
+	}
+	close(fd);
+	scr_printf(" %d bytes\n", n);
+	u32 sum = 0;
+	for (int i = 0; i < n; i++) sum = (sum << 5 | sum >> 27) ^ image[i];
+	if (n != NEUTRINO_SIZE || sum != NEUTRINO_SUM) stop("This file is damaged. Copy the kit to the drive again:", name);
+	struct Header { u8 a[24]; u32 entry, segments, b[2]; u16 c[2], count, d[3]; } &h = *reinterpret_cast<Header *>(image);
+	struct Segment { u32 type, offset, address, c, in_file, size, d[2]; } *p = reinterpret_cast<Segment *>(image + h.segments);
+	extern u8 _end[];
+	for (int i = 0; i < h.count; i++) {
+		if (p[i].type != 1) continue;
+		if (p[i].address < reinterpret_cast<u32>(_end) + 0x100000 || p[i].address + p[i].size > 0x01F00000) stop("No room for this file:", name);
+		memcpy(reinterpret_cast<void *>(p[i].address), image + p[i].offset, p[i].in_file);
+		memset(reinterpret_cast<void *>(p[i].address + p[i].in_file), 0, p[i].size - p[i].in_file);
+	}
+	return h.entry;
 }
 
 int main(int argc, char **argv)
@@ -51,9 +81,18 @@ int main(int argc, char **argv)
 
 	memcpy(file, self, folder);
 	strcpy(file + folder, "neutrino/neutrino.elf");
-	fd = open(file, O_RDONLY);
-	if (fd < 0) stop("This file is missing or can't be read:", file);
-	close(fd);
-	LoadELFFromFile(file, count, options);
-	stop("This file could not be started:", file);
+	init_scr();
+	scr_printf("\n\n   PS2-IRX-ME starter\n\n   Reading %s\n", file);
+	u32 entry = load(file);
+	scr_printf("   The copy is good. Starting Neutrino. If this text stays for more than\n   a minute, take a photo of it.\n");
+	static char *arguments[17];
+	arguments[0] = file;
+	for (int i = 0; i < count; i++) arguments[i + 1] = options[i];
+	SifLoadFileExit();
+	SifExitIopHeap();
+	SifExitRpc();
+	FlushCache(0);
+	FlushCache(2);
+	ExecPS2(reinterpret_cast<void *>(entry), nullptr, count + 1, arguments);
+	for (;;) ;
 }

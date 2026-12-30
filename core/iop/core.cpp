@@ -1,6 +1,7 @@
 // irxme.irx - uploads the EE agent, exports the irxme library, loads plugins.
 #define IRXME_NO_TAG
 #include <irxme.hpp>
+#include <irxme/ram.hpp>
 extern "C" {
 #include <thbase.h>
 #include <thsemap.h>
@@ -18,8 +19,46 @@ extern "C" irx_export_table irxme_exports;          // exports.cpp
 alignas(64) static unsigned char agent[] = {
 #embed "agent.bin"
 };
+// Once the agent is on the EE its memory here is used again: first for buffers that
+// are needed for a moment only, the rest for tables that have to grow.
+constexpr int LIST_SIZE = 2048, TEXT_SIZE = 1024;
+static char *const list = reinterpret_cast<char *>(agent);           // plugins.txt
+static char *const buf = list + LIST_SIZE;                           // for whoever loads a plugin
+static Mailbox &snap = *reinterpret_cast<Mailbox *>(buf + TEXT_SIZE);  // only when everything is over
+static u32 pool = LIST_SIZE + TEXT_SIZE + sizeof(Mailbox);
+static_assert(sizeof(agent) > LIST_SIZE + TEXT_SIZE + sizeof(Mailbox));
+static void *take(u32 size)
+{
+	size = (size + 7) & ~7;
+	if (pool + size > sizeof(agent)) return AllocSysMemory(0, size, nullptr);
+	void *p = agent + pool;
+	pool += size;
+	return p;
+}
+static void give(void *p, u32 size)
+{
+	size = (size + 7) & ~7;
+	if (p < agent || p >= agent + sizeof(agent)) FreeSysMemory(p);
+	else if (p == agent + pool - size) pool -= size;             // only what was taken last can be used again
+}
 
 IRX_ID("irxme", 1, 1);
+
+/* To the log, and to a plugin that wants to show it. */
+static void (*listener)(const char *);
+static __attribute__((noinline)) void say_text(const char *s)
+{
+	printf("%s", s);
+	if (listener) listener(s);
+}
+/* Not with vsprintf(): older consoles don't have it. */
+template <class... A> static __attribute__((noinline)) void say(const char *format, A... values)
+{
+	char s[192];
+	sprintf(s, format, values...);
+	say_text(s);
+}
+void irxme::on_message(void (*cb)(const char *)) { listener = cb; }
 
 #define ROOT "host:irxme/" IRXME_GAME_ID "/"
 constexpr int PRIORITY = 40;
@@ -45,7 +84,7 @@ public:
 	}
 	bool grow()
 	{
-		Part *p = static_cast<Part *>(AllocSysMemory(0, sizeof(Part), nullptr)), *last = &first;
+		Part *p = static_cast<Part *>(take(sizeof(Part))), *last = &first;
 		if (!p) return false;
 		memset(p, 0, sizeof(*p));
 		while (last->next) last = last->next;
@@ -57,7 +96,7 @@ public:
 	{
 		Part *p = &first;
 		while (p->next && p->next->next) p = p->next;
-		FreeSysMemory(p->next);
+		give(p->next, sizeof(Part));
 		p->next = nullptr;
 		room -= N;
 	}
@@ -74,6 +113,7 @@ static Table<Hook, HOOKS_PER_PART> hooks;
 static Table<Frame, 8> frames;
 static Table<void (*)(u32), 8> changed;
 static Table<void (*)(), 8> loaded;
+static Table<u32, 16> ram_changed;                   /* RamInfo of those that want to know about new code */
 static struct Block { u32 addr, size; } *blocks;     /* sorted by address */
 static int room_blocks;
 static int n_blocks;
@@ -159,10 +199,10 @@ static int insert_block(int at, u32 addr, u32 size)
 {
 	int i;
 	if (n_blocks == room_blocks) {
-		Block *more = static_cast<Block *>(AllocSysMemory(0, (room_blocks + 64) * sizeof(Block), nullptr));
+		Block *more = static_cast<Block *>(take((room_blocks + 64) * sizeof(Block)));
 		if (!more) return ERR_FULL;
 		memcpy(more, blocks, n_blocks * sizeof(Block));
-		if (blocks) FreeSysMemory(blocks);
+		if (blocks) give(blocks, room_blocks * sizeof(Block));
 		blocks = more;
 		room_blocks += 64;
 	}
@@ -298,6 +338,7 @@ u32 irxme::find(u32 from, u32 to, const Pattern *pattern, int count)
 	end(c);
 	return at;
 }
+static void run_ram(const char *name, u32 info, u32 function, u32 argument);
 static void after_code_change(Context &x)
 {
 	simple(OP_FORGET, game.code_start, game.code_end, 0, 0, 0);
@@ -308,14 +349,20 @@ static void after_code_change(Context &x)
 	}
 	SignalSema(hook_lock);
 	for (int i = 0; i < changed.size(); i++) if (auto cb = *changed.at(i)) cb(x.r[V0]);
+	for (int i = 0; i < ram_changed.size(); i++)
+		if (u32 info = *ram_changed.at(i)) run_ram("plugin", info, get<u32>(info + __builtin_offsetof(RamInfo, changed)), x.r[V0]);
+}
+static int watch_code()
+{
+	static bool hooked;
+	if constexpr (game.code_loader == 0) return ERR_ARG;
+	if (!hooked) if (int r = hook(game.code_loader, nullptr, after_code_change); r < 0) return r;
+	hooked = true;
+	return 0;
 }
 int irxme::on_code_change(void (*cb)(u32))
 {
-	static bool hooked;
-	int r;
-	if constexpr (game.code_loader == 0) return ERR_ARG;
-	if (!hooked && (r = hook(game.code_loader, nullptr, after_code_change)) < 0) return r;
-	hooked = true;
+	if (int r = watch_code(); r < 0) return r;
 	WaitSema(api_lock);
 	auto place = changed.find([](auto &c) { return !c; });
 	if (place) *place = cb;
@@ -323,6 +370,69 @@ int irxme::on_code_change(void (*cb)(u32))
 	if (!place) return ERR_FULL;
 	cb(0);
 	return 0;
+}
+
+/* ---- plugins that live in main RAM ------------------------------------- */
+// Runs one of the plugin's functions, then places the hooks it asked for.
+static void run_ram(const char *name, u32 info, u32 function, u32 argument)
+{
+	RamInfo i;
+	RamRequest q;
+	call(function, argument);
+	if (irxme::read(&i, info, sizeof(i)) < 0) return;
+	if (i.requested > i.room) printf("[irxme] %s wants %d hooks at once, only %d were placed. Raise IRXME_MAX_REQUESTS\n", name, (int)i.requested, (int)i.room);
+	for (u32 n = 0; n < i.requested && n < i.room; n++)
+		if (irxme::read(&q, (u32)i.requests + n * sizeof(q), sizeof(q)) == 0) hook_native(q.at, q.function, q.slot);
+	put(info + __builtin_offsetof(RamInfo, requested), 0u);
+}
+// Loads the file in small pieces, so that nothing but the file handle is ever
+// needed on this side. text: a buffer of TEXT_SIZE bytes.
+static void load_ram(const char *file, const char *name, const char *arguments, u8 *text)
+{
+	RamFile h;
+	RamInfo i;
+	u32 block = 0, image, at, left;
+	const char *problem = "the file is damaged";
+	int fd = open(file, O_RDONLY), n;
+	if (fd < 0) { say("[irxme] %s: load failed (%d)\n", name, fd); return; }
+	if (::read(fd, &h, sizeof(h)) != sizeof(h) || h.magic != RAM_MAGIC || h.info + sizeof(i) > h.memory) goto failed;
+	h.game[sizeof(h.game) - 1] = 0;
+	if (h.game[0] && strcmp(h.game, IRXME_GAME_ID)) { problem = "it was built for another game"; goto failed; }
+	if (h.api > RAM_API) { problem = "it needs a newer version of irxme.irx"; goto failed; }
+	left = h.image + h.patches;
+	block = alloc((left > h.memory ? left : h.memory) + 48);
+	if (!block) { problem = "not enough main RAM for plugins is left"; goto failed; }
+	image = (block + 63) & ~63;
+	for (at = image; left; at += n, left -= n) {
+		n = ::read(fd, text, left < TEXT_SIZE ? left : TEXT_SIZE);
+		if (n <= 0 || irxme::write(at, text, n) < 0) goto failed;
+	}
+	for (left = h.relocations; left; left -= n) {
+		n = left < TEXT_SIZE / 8 ? left : TEXT_SIZE / 8;
+		if (::read(fd, text, n * 8) != n * 8 || simple(OP_RELOCATE, image, physical(text), n, 0, 0) < 0) goto failed;
+	}
+	if (simple(OP_PLACE, h.patches ? image + h.image : 0, 0, 0, 0, 0) < 0) { problem = "a patch is outside the game's memory"; goto failed; }
+	close(fd);
+	fill(image + h.image, 0, h.memory - h.image);
+	at = image + h.info;
+	if (irxme::read(&i, at, sizeof(i)) < 0 || simple(OP_ATTACH, at, 0, 0, 0, 0) < 0) return;
+	n = strlen(arguments) + 1;
+	if ((u32)n <= i.arguments_size) irxme::write((u32)i.arguments, arguments, n);
+	run_ram(name, at, (u32)i.start, 0);
+	if (i.changed) {
+		WaitSema(api_lock);
+		u32 *place = ram_changed.find([](u32 x) { return !x; });
+		if (place) *place = at;
+		SignalSema(api_lock);
+		if (watch_code() < 0 || !place) say("[irxme] %s: can't tell it about new code in this game\n", name);
+		run_ram(name, at, (u32)i.changed, 0);
+	}
+	say("[irxme] %s: loaded, %d bytes of main RAM\n", name, (int)h.memory);
+	return;
+failed:
+	close(fd);
+	if (block) irxme::free(block);
+	say("[irxme] %s: not loaded, %s\n", name, problem);
 }
 
 int irxme::on_loaded(void (*cb)())
@@ -358,7 +468,6 @@ static void worker(void *arg)
 /* The EE has no way to interrupt us without going through the game's SIF
  * setup, so one light thread watches the mailbox. */
 /* The EE stopped waiting for us. Say what everyone was doing. */
-static Mailbox snap;
 static void post_mortem(void)
 {
 	int i;
@@ -400,17 +509,16 @@ static void dispatcher(void *arg)
 		DelayThread(POLL_US);
 	}
 }
-static char list[2048], path[128];
+static char path[128];
 
 /* Plugins carry "IRXME=<id>" (irxme.h). Returns 0 and the other id when
  * the file was built for a different game. No tag means any game. */
 static int right_game(const char *file, char *other, int max)
 {
 	static const char tag[] = "IRXME=";
-	static char buf[1024 + 1];
 	int fd = open(file, O_RDONLY), n, i, k, m = 0, o = -1, r = 1;
 	if (fd < 0) return 1;            /* LoadStartModule will complain */
-	while (r && (n = read(fd, buf, sizeof(buf) - 1)) > 0)
+	while (r && (n = read(fd, buf, TEXT_SIZE)) > 0)
 		for (i = 0; i < n; i++) {
 			char c = buf[i];
 			if (o >= 0) {            /* inside the id */
@@ -445,7 +553,7 @@ static bool enough_memory(const char *file, const char *name)
 	close(fd);
 	const int left = (int)QueryTotalFreeMemSize() - (int)game.iop_reserve();
 	if (needed + 2048 <= left) return true;
-	printf("[irxme] %s: not loaded, it needs %d KB and only %d KB of IOP memory are left for mods\n", name, (needed + 3071) / 1024, left > 0 ? left / 1024 : 0);
+	say("[irxme] %s: not loaded, it needs %d KB and only %d KB of IOP memory are left for mods\n", name, (needed + 3071) / 1024, left > 0 ? left / 1024 : 0);
 	return false;
 }
 static void load_plugins(void *arg)
@@ -458,10 +566,10 @@ static void load_plugins(void *arg)
 	while (!mbox.alive) DelayThread(1000);
 	fd = open(ROOT "plugins.txt", O_RDONLY);
 	if (fd >= 0) {
-		n = read(fd, list, sizeof(list) - 1);
+		n = read(fd, list, LIST_SIZE - 1);
 		close(fd);
 	} else
-		printf("[irxme] cannot open " ROOT "plugins.txt" "\n");
+		say("[irxme] cannot open " ROOT "plugins.txt" "\n");
 	list[n > 0 ? n : 0] = 0;
 	for (p = list; *p; p = e) {
 		while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
@@ -475,25 +583,33 @@ static void load_plugins(void *arg)
 		if (*a) {
 			*a++ = 0;
 			n = strlen(a) + 1;
-			for (r = 0; r < n; r++) if (a[r] == ' ') a[r] = 0;
 		}
 		if (strlen(p) + sizeof(ROOT) > sizeof(path)) continue;
 		strcpy(path, ROOT);
 		strcat(path, p);
+		if (r = strlen(p); r > 4 && !strcmp(p + r - 4, ".ram")) {
+			load_ram(path, p, n ? a : "", reinterpret_cast<u8 *>(buf));
+			continue;
+		}
+		for (r = 0; r < n; r++) if (a[r] == ' ') a[r] = 0;
 		if (!right_game(path, other, sizeof(other))) {
-			printf("[irxme] %s: not loaded, it was built for %s and this is " IRXME_GAME_ID "\n", p, other);
+			say("[irxme] %s: not loaded, it was built for %s and this is " IRXME_GAME_ID "\n", p, other);
 			continue;
 		}
 		if (!enough_memory(path, p)) continue;
 		res = 0;
 		r = LoadStartModule(path, n, n ? a : 0, &res);
-		if (r < 0) printf("[irxme] %s: load failed (%d)\n", p, r);
-		else printf("[irxme] %s: %s\n", p, (res & 3) == MODULE_NO_RESIDENT_END ? "done, unloaded" : "loaded");
+		if (r < 0) say("[irxme] %s: load failed (%d)\n", p, r);
+		else say("[irxme] %s: %s\n", p, (res & 3) == MODULE_NO_RESIDENT_END ? "done, unloaded" : "loaded");
 	}
 	for (int i = 0; i < loaded.size(); i++) if (auto cb = *loaded.at(i)) cb();
 	n = (int)QueryTotalFreeMemSize() - (int)game.iop_reserve();
-	if (n < 0) printf("[irxme] warning: mods took %d KB of IOP memory that the game may need\n", -n / 1024 + 1);
-	else printf("[irxme] memory left for more mods: %d KB\n", n / 1024);
+	if (n < 0) say("[irxme] warning: mods took %d KB of IOP memory that the game may need\n", -n / 1024 + 1);
+	else {
+		u32 used = 0;
+		for (int i = 0; i < n_blocks; i++) used += blocks[i].size;
+		say("[irxme] left for more mods: %d KB of main RAM, %d KB of IOP memory\n", (int)(game.heap_end() - game.heap() - used) / 1024, n / 1024);
+	}
 	mbox.boot_done = 1;
 	ExitDeleteThread();
 }

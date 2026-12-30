@@ -6,10 +6,10 @@ a description of their own.
 | | |
 |---|---|
 | Folder next to the game | `irxme\rac1` |
-| Memory for plugins | 365 KB, `00095000`-`000F0500`, below the game's own memory |
+| Memory for plugins | 363 KB, `00095000`-`000F0500`, below the game's own memory |
 | IOP memory for plugins | About 130 KB in PCSX2, about 30 KB from disc on a console. The game needs the rest |
 | Addresses | [`rac1.hpp`](rac1.hpp) |
-| Plugins | [`hostfs`](plugins/hostfs) replaces files, [`bolts`](plugins/bolts) makes each bolt count several times |
+| Plugins | [`hostfs`](plugins/hostfs) replaces files |
 
 ## Replacing files
 
@@ -39,10 +39,13 @@ Pictures begin with `2FIP`: a 32-byte header, 256 colours, then one byte per pix
 
 - Only `00100080`-`0015EF00` stays in place. The game replaces everything after that on each level change, code
   included, and functions move. Find them again with [`on_code_change()` and `find()`](../../docs/API.md#games-that-replace-their-own-code).
+- Prefer a [plugin in main RAM](../../docs/PLUGIN_GUIDE.md#plugins-in-main-ram): the IOP has little room here.
 - Modules come from memory, so `game.load_module_hook` is 0.
 
 ## Tested
 
-PCSX2 2.6.3: start, menus, saving and loading, playing in the first level, going back to the title. Movie,
-caption, title and level replacement. Through Neutrino in PCSX2: up to the title screen. Not tested: other
-planets, long sessions, a real console.
+PCSX2 2.6.3: start, menus, saving and loading, playing in the first level, going back to the title,
+twelve plugins at once. Movie,
+caption, title and level replacement. Through Neutrino in PCSX2: up to the title screen. On an SCPH-50001 through
+Neutrino, from the disc with the mods on USB: the self-test, file replacement and a plugin in main RAM. Not
+tested: other planets, long sessions.

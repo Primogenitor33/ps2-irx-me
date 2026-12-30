@@ -39,6 +39,7 @@ fs::path Tests::host(std::string_view plugins, const std::vector<std::string> &f
 {
 	fs::path d = temporary_folder();
 	fs::copy(dist / "next_to_game", d, fs::copy_options::recursive);
+	fs::copy(build / "test/ramplug.ram", d / folder);
 	for (auto p : { "testplug", "anyplug", "bigplug" }) fs::copy(build / "test" / (std::string(p) + ".irx"), d / folder);
 	fs::copy(build / "test/wrong/template.irx", d / folder / "wrong.irx");
 	save(d / folder / "plugins.txt", plugins);
@@ -133,6 +134,39 @@ static void general_tests(Tests &t)
 	t.expect("stack always 16-byte aligned, also in plugins' C++ code", m.ee.unaligned.empty(), where);
 	t.expect("native hook reached original with changed argument", std::ranges::any_of(m.calls, [](auto &c) { return c.name == "tb" && c.args[0] == "43"; }));
 	t.expect("nested callback saw inner function", std::ranges::any_of(m.calls, [](auto &c) { return c.name == "inner" && c.args[0] == "in-nested"; }));
+	// Plugins in main RAM
+	auto ram = [&](const Machine &x, int plugins) {
+		int good = 0;
+		for (std::size_t i = 0; (i = x.log.find("[ram] start: 10 checks, 0 bad", i)) != std::string::npos; i++) good++;
+		std::map<std::string, std::string> got;
+		for (auto &c : x.calls) if (c.name == "check") got[c.args[0]] = c.args[1];
+		auto hooked = std::ranges::find_if(x.calls, [](auto &c) { return c.name == "ta"; });
+		bool ok = good == plugins && !contains(x.log, "FAIL") && got["end"] == "1" && contains(x.log, "[ram] frames run") &&
+			hooked != x.calls.end() && hooked->args[0] == std::to_string(1 + 500 * plugins);
+		if (g.code_loader) for (int i = 0; i < 3; i++) ok = ok && got["code" + std::to_string(i)] == std::to_string(5 + 2000 * plugins + i + 0x55);
+		return ok;
+	};
+	const std::string ramplug = "ramplug.ram 42 -7 x\n";
+	m = simulate(t.host(ramplug), "ram");
+	t.expect("plugin in main RAM: data, code, patches, hooks, frames, new code", ram(m, 1) && contains(m.log, "[ram] text -12 12 beef 0000beef z%    34\n"), m.log + text(m.calls));
+	t.expect("its stack is always aligned too", m.ee.unaligned.empty());
+	m = simulate(t.host("template.irx\n" + ramplug + "anyplug.irx\n" + ramplug), "ram");
+	t.expect("the same one twice, next to others", ram(m, 2), m.log + text(m.calls));
+	d = t.host(ramplug + "anyplug.irx\n");
+	const fs::path file = d / t.folder / "ramplug.ram";
+	const Bytes good = load(file);
+	int refused = 0;
+	for (std::size_t n : { std::size_t{0}, std::size_t{50}, std::size_t{500}, good.size() / 2, good.size() - 8 }) {
+		save(file, std::span(good).first(n));
+		m = simulate(d);
+		refused += contains(m.log, "ramplug.ram: not loaded, the file is damaged") && contains(m.log, "[any]") && normal(m.calls) == P;
+	}
+	t.expect("a damaged one is refused, the next one loads", refused == 5, std::to_string(refused));
+	Bytes foreign = good;
+	std::memcpy(&foreign[8], "elsewhere", 10);
+	save(file, foreign);
+	m = simulate(d);
+	t.expect("one for another game is refused", contains(m.log, "ramplug.ram: not loaded, it was built for another game") && normal(m.calls) == P, m.log);
 	std::string bad;
 	for (unsigned seed = 0; seed < 20; seed++) {
 		m = t.machine(t.host("testplug.irx one two"), "sdk", t.early);

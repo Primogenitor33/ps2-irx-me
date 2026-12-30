@@ -127,7 +127,8 @@ int on_frame(void (*cb)(void *user), void *user = nullptr) asm("irxme_on_frame")
 // Hooks and patches in that part are gone then, and functions may have moved.
 //
 // find() looks for instructions in [from, to) and returns their EE address or 0. A
-// bit of the word is only compared if it is set in the mask. At most 32 words.
+// bit of the word is only compared if it is set in the mask. It sees the game's own
+// code also where other plugins have hooks. At most 32 words.
 struct Pattern { u32 word, mask = 0xFFFFFFFF; };
 u32 find(u32 from, u32 to, const Pattern *pattern, int count) asm("irxme_find");
 template <int N> u32 find(u32 from, u32 to, const Pattern (&pattern)[N]) { return find(from, to, pattern, N); }
@@ -141,6 +142,9 @@ int on_code_change(void (*cb)(u32 result)) asm("irxme_on_code_change");
 // Works even if the drive with plugins.txt can't be read, when
 // something else than the core loads the module.
 int on_loaded(void (*cb)()) asm("irxme_on_loaded");
+// The core's own messages about loading plugins, for showing them on a console, which has no
+// log. Runs in the thread that loads them, so only copy the text. For modules Neutrino loads.
+void on_message(void (*cb)(const char *text)) asm("irxme_on_message");
 
 // Events that never reached a callback because all channels were busy.
 u32 dropped_events() asm("irxme_dropped_events");

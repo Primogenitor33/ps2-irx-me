@@ -3,8 +3,8 @@
 PS2-IRX-ME hardware test, Persona 3 FES (US, SLUS-21621)
 ========================================================
 
-This has only run in PCSX2 so far. Take your memory cards out for the first
-tests, or back them up.
+The self-test has passed on one console so far, an SCPH-50001. Take your memory
+cards out for the first tests, or back them up.
 
 
 YOU NEED
@@ -43,11 +43,15 @@ between tests.
     Right: around 15 modules, a rising number of frames, and 0 errors.
 
 3-mods.elf
-    The game with the mods in mods/p3fes. Already there: file replacement,
-    Quick Travel+ and Direct Commands. Play for a while.
+    The game with file replacement and
+    the mods in the kit. Play for a while.
 
 4-disc-self-test.elf and 5-disc-mods.elf
     The same as 2 and 3, with the game's disc in the console.
+
+6-mods-log.elf (ISO) and 7-disc-mods-log.elf (disc)
+    If the mods don't work in 3 or 5: the same mods, but a blue screen first shows
+    what happened to each one. Take a photo.
 
 
 WHAT THE RESULT MEANS
@@ -78,4 +82,23 @@ coloured borders while it starts, which helps to see where it hangs.
 Your own mods go into mods/p3fes, in the same layout as next to the game on a PC:
 DATA/, BTL/, and plugins in irxme/p3fes/ with a line in plugins.txt. Texture
 replacements for PCSX2 have no effect on a console.
+
+
+THE PS2'S INTERNAL HARD DISK (APA format, as used by HDLoader and OPL)
+
+1. The game has to be installed on it already.
+2. Copy the folder drive/mods to any normal partition of the disk, such as +OPL
+   or __common. wLaunchELF can do that from a USB drive. Leave irxme-test on
+   the USB drive.
+3. Open 8-hdd-mods-log.txt and look at the line
+
+       -dvd=hdl:Persona 3 FES
+
+   After hdl: there has to be the title the game was installed with, exactly.
+   The name of its partition works too.
+4. Start 8-hdd-mods-log.elf. 9-hdd-mods.elf is the same without the blue screen.
+   10-disc-hdd-mods-log.elf takes the game from its disc and only the mods from
+   the hard disk.
+
+This is new and has never run on a real console.
 ```

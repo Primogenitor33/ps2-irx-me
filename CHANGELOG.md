@@ -2,14 +2,20 @@
 
 ## Unreleased
 
+- **Mods from the PS2's internal hard disk** in its own format: APA partitions with PFS. The game can be installed
+  there too. See [Real console](docs/HARDWARE.md#the-ps2s-own-hard-disk-apa).
+- **Plugins can live in main RAM and take no IOP memory.** Put everything in `ee/`, include `irxme_ram.hpp`, get a
+  `.ram` file. `plugins/ram_template` is a starting point.
+- The example mod `bolts` for Ratchet & Clank is no longer part of this repository. Mods live on their own.
+- `find()` sees the game's own code where other plugins have hooks, so several mods can look for the same function.
 - **Second game: Ratchet & Clank** (US), with file replacement by disc position.
 - Games that load their modules from memory instead of by path.
 - Games that replace their own code: `on_code_change()` and `find()`.
-- Plugin memory below `00100000`, which needs no patch to the game: 365 KB.
+- Plugin memory below `00100000`, which needs no patch to the game: 363 KB.
 - **No limit on hooks any more**, nor on per-frame callbacks and memory blocks. The tables grow as needed.
 - A plugin that would take the IOP memory the game needs is refused, with a message, instead of freezing the game.
 - The log says when hooked calls ran without the mods' code, and how much memory is left.
-- 78 KB more memory for plugins in every game.
+- 76 KB more memory for plugins in every game.
 - `irxme disc entries`, `entry`, `unwad` and `wad` for Ratchet & Clank's disc.
 - `irxme kit` packs everything for a test on a real console, with a self-test that shows its results
   on the TV.

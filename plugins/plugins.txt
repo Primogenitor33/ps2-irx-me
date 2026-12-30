@@ -1,4 +1,5 @@
-# Loaded in order. One per line: file.irx [args]. Lines starting with # are ignored.
+# Loaded in order. One per line: file [args]. Lines starting with # are ignored.
 hostfs.irx
 #template.irx
 #ee_payload.irx
+#ram_template.ram

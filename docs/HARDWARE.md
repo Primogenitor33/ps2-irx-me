@@ -1,7 +1,9 @@
 # Real console (experimental)
 
-**Nobody has run this on a real PS2 yet.** It works in PCSX2 with an emulated USB drive, which
-is more forgiving than a console. Back up your memory cards before you try it.
+**Works on a real console:** an SCPH-50001 played Ratchet & Clank from its disc with replaced files and a main RAM
+plugin from a USB drive, and passed the self-test for both games. Mods for Persona 3 FES, games from an ISO and
+hard disks have only been checked in PCSX2 with emulated drives, which are more forgiving. Back up your memory cards
+before you try it.
 
 A console can't read pnach files and has no `host:`. [Neutrino](https://github.com/rickgaiser/neutrino)
 fills both gaps: it applies the patches, loads the core, and keeps the drivers for your drive
@@ -11,7 +13,7 @@ You need:
 
 - Neutrino **1.9.0-beta6** or a later version with cheat support. 1.8.0 can't apply the patches.
 - A way to start homebrew, for example uLaunchELF.
-- A drive formatted as FAT32 or exFAT. An ISO over 4 GB needs exFAT.
+- A drive formatted as FAT32 or exFAT (an ISO over 4 GB needs exFAT), or the PS2's internal hard disk in its own format (APA).
 - The game as an original disc or an ISO.
 
 ## Set it up
@@ -39,8 +41,10 @@ Neutrino's command line decides both, and only loads the drivers for the drive y
 |---|---|---|
 | ISO on USB | the same drive | `neutrino.elf -bsd=usb -dvd=mass:p3f.iso -cfg=irxme-p3fes` |
 | Disc | USB | `neutrino.elf -bsd=usb -cfg=irxme-p3fes-disc` |
+| Hard disk, installed as for HDLoader or OPL | the same disk | `neutrino.elf -bsd=ata -bsdfs=hdl "-dvd=hdl:Persona 3 FES" -cfg=irxme-p3fes` |
+| Disc | hard disk | `neutrino.elf -bsd=ata -cfg=irxme-p3fes-disc` |
 
-Use `-bsd=mx4sio`, `-bsd=ata` or `-bsd=ilink` for other drives. These have not been tried. ISO and
+Use `-bsd=mx4sio` or `-bsd=ilink` for other drives, and `-bsd=ata` also for a FAT32 or exFAT hard disk. These have not been tried. ISO and
 mods must be on the same drive. The network and MMCE drivers don't work with this yet, because
 they are not block devices.
 
@@ -51,12 +55,23 @@ Launchers for Neutrino usually have a place for extra arguments. Add `-cfg=irxme
 
 To use another folder than `/mods/p3fes`, change `root=` in `config/irxme-p3fes.toml`.
 
+## The PS2's own hard disk (APA)
+
+- **The game** is installed the usual way, for example with hdl-dump or OPL's PC tools. After `hdl:` comes its title exactly
+  as it was installed, or the name of its partition, such as `PP.SLUS-21621..PERSONA_3_FES`.
+- **The mods** go into the folder `mods/p3fes` of any normal (PFS) partition, such as `+OPL` or `__common`. wLaunchELF can copy
+  them there from a USB drive, and pfsshell from a PC. The first partition that has the folder is used.
+- Neutrino itself can stay on a USB drive or memory card.
+
+Tested in PCSX2 with a disk made by pfsshell and hdl-dump: both games with mods from the disk, and Ratchet & Clank from
+its disc with mods from the disk. Not tested on a real console.
+
 ## Limits
 
 - Read only. Plugins can't write files.
 - At most 1024 files in the mods folder, 8 folders deep, up to 4 GB each.
 - Names may only contain ASCII characters.
-- Drives with 512-byte sectors, partitioned as MBR or not at all. GPT isn't supported.
+- Drives with 512-byte sectors, partitioned as MBR, as APA, or not at all. GPT isn't supported.
 - USB on the PS2 is slow. Large replaced files may load slowly or stutter.
 - The drivers and the core take memory from the game's second processor. Persona 3 FES has about
   700 KB left in its opening. Other games may have less.

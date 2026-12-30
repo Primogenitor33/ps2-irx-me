@@ -46,7 +46,7 @@ using s8 = signed char; using s16 = short; using s32 = int; using s64 = long lon
 	IRXME_THUNK_(name, " lui $25, %hi(" #name "_slot)\n lw $25, %lo(" #name "_slot)($25)\n")
 
 // A variable of the game.
-#define IRXME_VARIABLE(type, addr) (*reinterpret_cast<volatile type *>(addr))
+#define IRXME_VARIABLE(type, addr) (*reinterpret_cast<__typeof__(type) volatile *>(addr))
 // Replace one word of the game when main.cpp calls install(ee::payload).
 // addr: eight hex digits without 0x. The value may be an address:
 //   IRXME_REPLACE(007b92d8, u32 (*)(), my_function);
