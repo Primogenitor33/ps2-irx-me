@@ -189,7 +189,7 @@ bool test_descriptions()
 	};
 	refuse("jump in the entry code", [](auto &g) { g.entry_code[1] = 0x0C064E60; });
 	refuse("odd address", [](auto &g) { g.entry += 2; });
-	refuse("window too small", [](auto &g) { g.memory_end = 0x009D1000; });
+	refuse("window too small", [](auto &g) { g.memory_end = g.memory_start + 0x1F000; });
 	refuse("window outside RAM", [](auto &g) { g.memory_end = 0x02100000; });
 	refuse("bad id", [](auto &g) { g.id = "P3 FES"; });
 	refuse("code_start without an end", [](auto &g) { g.code_loader = 0x00200000; g.code_start = 0x00300000; g.code_end = 0; });

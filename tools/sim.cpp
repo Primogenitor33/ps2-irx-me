@@ -425,6 +425,11 @@ void Machine::iop_step(Thread &t)
 	}
 	else if (is("thsemap", 8)) { if (auto &s = iop_semaphores.at(a[0]); s.count) s.count--; else { t.state = Thread::Waiting; t.wait = a[0]; } }
 	else if (library == "intrman") {}
+	else if (is("sysmem", 4)) {                       // AllocSysMemory: real memory holds leftovers
+		result = allocate(a[1]);
+		for (u32 i = 0; i < a[1]; i++) iop.memory.at(result + i) = 0xCC;
+	}
+	else if (is("sysmem", 5)) for (u32 i = 0; i < 16; i++) iop.memory.at(a[0] + i) = 0xDD;   // FreeSysMemory
 	else if (is("sifman", 29)) result = 1;
 	else if (is("sifman", 7)) {
 		u32 from = iop.word(a[0]), to = iop.word(a[0] + 4), size = iop.word(a[0] + 8);

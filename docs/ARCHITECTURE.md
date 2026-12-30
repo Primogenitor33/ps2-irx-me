@@ -35,8 +35,11 @@ The pnach makes the game leave a range alone, usually by raising the start of it
 | Offset | |
 |---|---|
 | `0` | Loader, 768 bytes |
-| `0x300` | Agent, hook slots, its stack: 140 KB |
-| `0x23300` | Plugins (`alloc`, `reserve`), up to the end |
+| `0x300` | Agent, the first hooks, its stack: 62 KB |
+| `0xFB00` | Plugins (`alloc`, `reserve`), up to the end |
+
+If the range lies below `00100000`, the first two are at its top instead: the lower part belongs to Neutrino
+until the game has reset the IOP.
 
 In Persona 3 FES the range is `009ACD00`-`00AACC80`, as in the original HostFS pnach.
 
@@ -58,7 +61,7 @@ it. Keep that in mind when you change `iop_wr` or `iop_copy`.
 
 ## Hooks
 
-A hook replaces two instructions with a jump to a generated stub. The stub takes one of 16
+A hook replaces two instructions with a jump to a generated stub. The stub takes one of the
 slots, saves the complete register set there and continues on the slot's own stack. The
 original runs on the game's stack at the caller's depth, because some game threads have very
 little to spare.

@@ -22,7 +22,7 @@ as Ghidra with an R5900 extension, and PCSX2 with its debugger.
 | `trigger` | The first call of this starts the core. Normally the same as `load_module_hook` | It must run **after** the game resets the IOP, or the core is wiped again |
 | `code_loader`, `code_start`, `code_end` | Only if the game replaces part of its own code, for each level for example: the function that puts it in place, and where it goes | Compare the memory at two moments |
 | `late_trigger` | Optional second loader, for when the first doesn't work | Something later in the boot |
-| `memory_start`, `memory_end` | Memory that will be ours: at least 205 KB, 1 MB is comfortable | See below |
+| `memory_start`, `memory_end` | Memory that will be ours: at least 127 KB, 1 MB is comfortable | See below |
 | `patches` | Words that must change so the game keeps out of it | See below |
 
 For a [real console](HARDWARE.md), fill in `neutrino`:
@@ -35,8 +35,8 @@ For a [real console](HARDWARE.md), fill in `neutrino`:
 
 ## Making room in memory
 
-**Try this first:** `000C0000`-`00100000` lies below the program and is left over from the console's start-up. Most
-games don't touch it. It leaves 115 KB for plugins and needs no patch. Look for code that uses addresses in
+**Try this first:** `00095000`-`00100000` lies below the program and is left over from the console's start-up. Most
+games don't touch it. It leaves 365 KB for plugins and needs no patch. Look for code that uses addresses in
 there, and let a plugin fill it with a pattern and watch it while you play. If you need more room, read on.
 
 Most games give everything after the program to their heap. The start-up code passes the

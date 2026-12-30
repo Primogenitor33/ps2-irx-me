@@ -6,7 +6,7 @@ a description of their own.
 | | |
 |---|---|
 | Folder next to the game | `irxme\rac1` |
-| Memory for plugins | 115 KB, `000E3300`-`00100000`, below the game's own memory |
+| Memory for plugins | 365 KB, `00095000`-`000F0500`, below the game's own memory |
 | Addresses | [`rac1.hpp`](rac1.hpp) |
 | Plugins | [`hostfs`](plugins/hostfs) replaces files, [`bolts`](plugins/bolts) makes each bolt count several times |
 

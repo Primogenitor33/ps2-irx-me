@@ -165,7 +165,8 @@ hook_native(p3f::cvFsOpen, ee::my_open, ee::original_open_slot);
 u32 n = get<u32>(ee::opened);
 ```
 
-`IRXME_EE_SLOT` says which 64 KB block at the top of the plugin memory it will live in: 0, 1, 2 and
+`IRXME_EE_SLOT` says which block at the top of the plugin memory it will live in (64 KB each, 16 KB in games
+with little memory, such as Ratchet & Clank): 0, 1, 2 and
 so on, different for every plugin used together. The `ee_payload` example uses 0. For a larger
 payload, give an exact address with `IRXME_EE_ADDRESS(0x...)` instead.
 

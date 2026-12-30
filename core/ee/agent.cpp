@@ -27,7 +27,6 @@ struct Frame {                      // a hooked call's complete register set
 static_assert(__builtin_offsetof(Frame, scratch) == FRAME_SCRATCH_OFFSET);
 
 // Each active hook owns a slot: private stack at the bottom, frame on top.
-constexpr int SLOT_SIZE = 4096, N_SLOTS = 16;
 constexpr int SLOT_STACK = SLOT_SIZE - sizeof(Frame);
 constexpr int ENTRY = 80;           // bytes borrowed from the game's stack, briefly
 static_assert(sizeof(Frame) == 1216);
@@ -40,6 +39,7 @@ struct Desc {
 	u32 tramp[4];           /* moved instructions + return  */
 	u32 tailcode[4], passcode[4];
 };
+static_assert(sizeof(Desc) == HOOK_SIZE);
 
 extern "C" {
 void hook_common();
@@ -53,8 +53,17 @@ u32 free_slot, slot_misses;                  // used from the assembly below
 // First thing in the image. mbox_iop is filled in by the IRX before the upload.
 asm(".section .header, \"aw\"\n .globl header\n header: .word %0, agent_entry, 0, %1\n .text" :: "i"(MAGIC), "i"(PROTOCOL));
 
-static Desc descs[MAX_HOOKS] __attribute__((aligned(64)));
-static u8 slots[N_SLOTS][SLOT_SIZE] __attribute__((aligned(16)));
+// The hook table: a list of parts. The first one is ours, the others are added on demand.
+struct Part { Desc *hooks; Part *next; };
+static Desc first_hooks[HOOKS_PER_PART] __attribute__((aligned(64)));
+static Part first_part{ first_hooks, nullptr };
+static u8 slots[FIRST_SLOTS][SLOT_SIZE] __attribute__((aligned(16)));
+static Desc *hook_at(u32 id)
+{
+	Part *p = &first_part;
+	for (; p && id >= HOOKS_PER_PART; id -= HOOKS_PER_PART) p = p->next;
+	return p ? &p->hooks[id] : nullptr;
+}
 static u32 chan_busy, seqs[CHANNELS], ch0_ack;
 static volatile u32 dead;
 static int vsema;
@@ -197,15 +206,15 @@ static int insn_kind(u32 w)
 	return 0;
 }
 static u32 jump_to(u32 a) { return 0x08000000 | (a >> 2 & 0x03ffffff); }
+static u32 jump_of(const Desc *d) { return d->flags & HOOK_NATIVE ? d->stub[0] : jump_to(ptr(d->stub)); }
 
 static int do_hook(u32 id, u32 addr, u32 flags, u32 native, u32 slot)
 {
 	Desc *d;
 	u32 *t = (u32 *)addr, st, n = 0;
 	int k0, k1;
-	if (id >= MAX_HOOKS || (addr & 3) || !ee_ok(addr, 8) || addr >= 0x02000000) return ERR_ARG;
+	if (!(d = hook_at(id)) || (addr & 3) || !ee_ok(addr, 8) || addr >= 0x02000000) return ERR_ARG;
 	if ((flags & HOOK_NATIVE) && (!ee_ok(native, 4) || (slot & 3) || (slot && !ee_ok(slot, 4)))) return ERR_ARG;
-	d = &descs[id];
 	k0 = insn_kind(t[0]); k1 = insn_kind(t[1]);
 	/* A jump in the first slot is fine for functions (that is what an
 	 * already hooked function looks like), since its delay slot moves too. */
@@ -251,10 +260,9 @@ static int do_unhook(u32 id)
 {
 	Desc *d;
 	u32 *t, st, want;
-	if (id >= MAX_HOOKS || !descs[id].live) return ERR_ARG;
-	d = &descs[id];
+	if (!(d = hook_at(id)) || !d->live) return ERR_ARG;
 	t = (u32 *)d->addr;
-	want = (d->flags & HOOK_NATIVE) ? d->stub[0] : jump_to(ptr(d->stub));
+	want = jump_of(d);
 	if (t[0] != want) {
 		/* Another hook sits on top and still jumps here. Keep the code,
 		 * drop the callbacks. */
@@ -273,20 +281,46 @@ static int do_unhook(u32 id)
 
 /* The code in [from, to) was replaced. Give up the hooks there, also where the new
  * code is shorter and left an old one standing, and any other that is gone. */
-static void do_forget(u32 from, u32 to, u32 *gone)
+static void do_forget(u32 from, u32 to)
 {
-	u32 id, k, kept;
-	gone[0] = gone[1] = 0;
-	for (id = 0; id < MAX_HOOKS; id++) {
-		if (!descs[id].live) continue;
-		for (k = kept = 0; k < MAX_HOOKS; k++)       /* hooks can be stacked: any of them at this address will do */
-			if (descs[k].live && descs[k].addr == descs[id].addr &&
-			    *(volatile u32 *)descs[k].addr == ((descs[k].flags & HOOK_NATIVE) ? descs[k].stub[0] : jump_to(ptr(descs[k].stub)))) kept = 1;
-		if (descs[id].addr >= from && descs[id].addr < to) kept = 0;
-		if (!kept) gone[id >> 5] |= 1u << (id & 31);
+	Desc *d, *e;
+	u32 i, k;
+	for (i = 0; (d = hook_at(i)); i++) {
+		if (!d->live) continue;
+		int kept = 0;
+		for (k = 0; (e = hook_at(k)); k++)       /* hooks can be stacked: any of them at this address will do */
+			if (e->live && e->addr == d->addr && *(volatile u32 *)e->addr == jump_of(e)) kept = 1;
+		if (d->addr >= from && d->addr < to) kept = 0;
+		if (!kept) d->live = 2;                  /* goes below, others may still look for it */
 	}
-	for (id = 0; id < MAX_HOOKS; id++)
-		if (gone[id >> 5] >> (id & 31) & 1) { descs[id].live = 0; descs[id].flags &= ~(HOOK_PRE | HOOK_POST); }
+	for (i = 0; (d = hook_at(i)); i++)
+		if (d->live == 2) { d->live = 0; d->flags &= ~(HOOK_PRE | HOOK_POST); }
+}
+static u32 do_gone(u32 first)
+{
+	u32 i, r = 0;
+	Desc *d;
+	for (i = 0; i < 32; i++) if (!(d = hook_at(first + i)) || !d->live) r |= 1u << i;
+	return r;
+}
+/* at: a Part, padded to 64 bytes, its hooks, then the slots. */
+static int do_grow(u32 at, u32 n)
+{
+	const u32 table = at + 64, more = (table + HOOKS_PER_PART * HOOK_SIZE + 15) & ~15u;
+	Part *part = (Part *)at, *last = &first_part;
+	u32 i, st;
+	if ((at & 15) || !ee_ok(at, more + n * SLOT_SIZE - at)) return ERR_ARG;
+	for (i = at; i < more; i += 4) *(volatile u32 *)i = 0;
+	part->hooks = (Desc *)table;
+	while (last->next) last = last->next;
+	last->next = part;
+	st = irq_off();
+	for (i = 0; i < n; i++) {
+		*(volatile u32 *)(more + i * SLOT_SIZE) = free_slot;
+		free_slot = more + i * SLOT_SIZE;
+	}
+	irq_restore(st);
+	return 0;
 }
 static u32 do_find(u32 from, u32 to, u32 list, u32 count)
 {
@@ -342,7 +376,13 @@ static void do_request(int c, u32 stack)
 		r[0] = do_find(a[0], a[1], a[2], a[3]);
 		break;
 	case OP_FORGET:
-		do_forget(a[0], a[1], r);
+		do_forget(a[0], a[1]);
+		break;
+	case OP_GONE:
+		r[0] = do_gone(a[0]);
+		break;
+	case OP_GROW:
+		r[0] = do_grow(a[0], a[1]);
 		break;
 	case OP_UNHOOK:
 		r[0] = do_unhook(a[0]);
@@ -455,7 +495,7 @@ extern "C" void agent_entry()
 	u32 *p, last;
 	int tid;
 	for (p = __bss_start; p < __bss_end; p++) *p = 0;
-	for (tid = 0; tid < N_SLOTS; tid++) {
+	for (tid = 0; tid < FIRST_SLOTS; tid++) {
 		*(u32 *)slots[tid] = free_slot;
 		free_slot = (u32)slots[tid];
 	}

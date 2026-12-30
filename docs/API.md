@@ -41,7 +41,8 @@ uncached mirrors, the scratchpad and the hardware registers.
 | `int reserve(u32 addr, u32 size)` | Claim a fixed range. `ERR_FULL` if any of it is taken |
 | `int free(u32 addr)` | Release a block from either |
 
-`game.heap_end() - game.heap()` bytes in total (883 KB in Persona 3 FES), at most 96 blocks.
+`game.heap_end() - game.heap()` bytes in total (961 KB in Persona 3 FES, 365 KB in Ratchet & Clank). The core takes
+some of it when plugins need more hooks, see [Limits](#limits).
 
 ## Calling game functions
 
@@ -87,7 +88,7 @@ Registers you don't change keep all their 128 bits.
 ## Per frame
 
 `int on_frame(void (*cb)(void *user), void *user)` calls `cb` once per vertical blank
-with the game frozen. At most 8 in total.
+with the game frozen.
 
 ## Games that replace their own code
 
@@ -96,7 +97,7 @@ gone then, and functions may have moved. This is for games whose description has
 
 | Function | |
 |---|---|
-| `int on_code_change(void (*cb)(u32 result))` | Calls `cb` now, and again each time new code is in place and hasn't run yet. Hooks in the replaced part have been removed by then. `result` is what the game's code loader returned, 0 the first time. At most 8 in total |
+| `int on_code_change(void (*cb)(u32 result))` | Calls `cb` now, and again each time new code is in place and hasn't run yet. Hooks in the replaced part have been removed by then. `result` is what the game's code loader returned, 0 the first time |
 | `u32 find(u32 from, u32 to, const Pattern (&pattern)[N])` | Looks for instructions, returns their address or 0. `Pattern` is `{ word, mask }`; without a mask the whole word has to match. At most 32 words. Works in every game |
 
 ```cpp
@@ -111,7 +112,7 @@ IRXME_PLUGIN("mymod", 1, 0) { on_code_change(find_it); return MODULE_RESIDENT_EN
 ## After loading
 
 `int on_loaded(void (*cb)())` calls `cb` once when every plugin has been loaded and before the game
-continues. At most 4 in total.
+continues.
 
 ## Installing EE code
 
@@ -126,9 +127,10 @@ edits. Always called as `install(ee::payload)`, with `ee.hpp` from the build.
 
 | | |
 |---|---|
-| Hooks | 64 |
+| Hooks | No limit but memory. The first 32 are free, each further 32 take 20 KB of the memory for plugins |
+| Per-frame callbacks, memory blocks | No limit but memory |
 | Callbacks running at the same time | 4 |
-| Hooked calls in progress | 16. Beyond that the original runs without callbacks |
+| Hooked calls in progress | 8, and 4 more with each further 32 hooks. Beyond that the original runs without callbacks |
 | Callback stack | 4 KB |
 
 ## Errors

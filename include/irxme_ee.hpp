@@ -5,7 +5,8 @@
 using u8 = unsigned char; using u16 = unsigned short; using u32 = unsigned int; using u64 = unsigned long long;
 using s8 = signed char; using s16 = short; using s32 = int; using s64 = long long;
 
-// Which 64 KB block at the top of the plugin memory this payload lives in: 0, 1,
+// Which block (64 KB, or 16 KB in games with little memory) at the top of the
+// plugin memory this payload lives in: 0, 1,
 // 2... Plugins used together need different ones. Or give an exact address. The
 // build looks for these two, so write plain numbers. Without either it is slot 0.
 #define IRXME_EE_SLOT(number)

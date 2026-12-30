@@ -175,7 +175,7 @@ static void agent(const Entry &e, const fs::path &out)
 	Elf a = link(EE_LD + Words{ (out / "agent.o").string() },
 		std::format("ENTRY(agent_entry)\nSECTIONS {{\n\t. = {:#x};\n\t.text : {{ KEEP(*(.header)) {} . = ALIGN(16); }}\n"
 		            "\t.bss (NOLOAD) : {{ __bss_start = .; *(.bss .bss.* COMMON) . = ALIGN(16); __bss_end = .; }}\n"
-		            "\tASSERT(. <= {:#x}, \"the EE agent is too large\")\n{}}}\n", e.game.agent(), CONTENT, e.game.heap(), DISCARD), out / "agent.elf");
+		            "\tASSERT(. <= {:#x}, \"the EE agent is too large\")\n{}}}\n", e.game.agent(), CONTENT, e.game.agent() + irxme::Game::AGENT_SIZE, DISCARD), out / "agent.elf");
 	save(out / "agent.bin", a.contents(*a.section(".text")));
 }
 
@@ -283,7 +283,8 @@ static u32 payload_address(const Entry &e, const std::vector<fs::path> &files, c
 		if (std::regex_search(text, m, exact)) return static_cast<u32>(std::stoul(m[1], nullptr, 16));
 		if (std::regex_search(text, m, slot)) number = static_cast<u32>(std::stoul(m[1]));
 	}
-	u32 a = (e.game.heap_end() & ~0xFFFFu) - (number + 1) * 0x10000;
+	const u32 slot_size = e.game.ee_slot();
+	u32 a = (e.game.heap_end() & ~(slot_size - 1)) - (number + 1) * slot_size;
 	if (a < e.game.heap()) fail("{}: IRXME_EE_SLOT({}) is outside the plugin memory of {}", name, number, e.game.id);
 	return a;
 }

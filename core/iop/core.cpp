@@ -8,6 +8,7 @@ extern "C" {
 #include <sifman.h>
 #include <modload.h>
 #include <ioman.h>
+#include <sysmem.h>
 #include <sysclib.h>
 }
 using namespace irxme;
@@ -23,14 +24,50 @@ IRX_ID("irxme", 1, 1);
 #define ROOT "host:irxme/" IRXME_GAME_ID "/"
 constexpr int PRIORITY = 40;
 constexpr int POLL_US = 200;             // hook latency vs. IOP load
-constexpr int MAX_FRAME = 8, MAX_BLOCKS = 96;
 
 alignas(64) static Mailbox mbox;
-static int worker_tid[CHANNELS], ch0_lock, api_lock;
+static int worker_tid[CHANNELS], ch0_lock, api_lock, hook_lock;
 
-static struct Hook { bool used; Callback *pre, *post; void *user; } hooks[MAX_HOOKS];
-static struct { void (*cb)(void *); void *user; } frames[MAX_FRAME];
-static struct Block { u32 addr, size; } blocks[MAX_BLOCKS]; /* sorted by address */
+
+// A table that grows, a part at a time. Items never move, so callbacks can run
+// from it while another plugin adds to it.
+template <class T, int N> class Table {
+	struct Part { T item[N]; Part *next; } first{};
+	int room = N;
+public:
+	int size() const { return room; }
+	T *at(int i)
+	{
+		if (i < 0 || i >= room) return nullptr;
+		Part *p = &first;
+		for (; i >= N; i -= N) p = p->next;
+		return &p->item[i];
+	}
+	bool grow()
+	{
+		Part *p = static_cast<Part *>(AllocSysMemory(0, sizeof(Part), nullptr)), *last = &first;
+		if (!p) return false;
+		memset(p, 0, sizeof(*p));
+		while (last->next) last = last->next;
+		last->next = p;
+		room += N;
+		return true;
+	}
+	// The first item that is free, after growing if necessary. nullptr: no memory.
+	template <class F> T *find(F free)
+	{
+		for (int i = 0; i < room; i++) if (T *t = at(i); free(*t)) return t;
+		return grow() ? at(room - N) : nullptr;
+	}
+};
+struct Hook { bool used; Callback *pre, *post; void *user; };
+struct Frame { void (*cb)(void *); void *user; };
+static Table<Hook, HOOKS_PER_PART> hooks;
+static Table<Frame, 8> frames;
+static Table<void (*)(u32), 8> changed;
+static Table<void (*)(), 8> loaded;
+static struct Block { u32 addr, size; } *blocks;     /* sorted by address */
+static int room_blocks;
 static int n_blocks;
 
 /* ---- requests to the EE ------------------------------------------------ */
@@ -113,7 +150,14 @@ extern "C" u32 irxme_call_simple(u32 func, u32 a0, u32 a1, u32 a2, u32 a3)
 static int insert_block(int at, u32 addr, u32 size)
 {
 	int i;
-	if (n_blocks == MAX_BLOCKS) return ERR_FULL;
+	if (n_blocks == room_blocks) {
+		Block *more = static_cast<Block *>(AllocSysMemory(0, (room_blocks + 64) * sizeof(Block), nullptr));
+		if (!more) return ERR_FULL;
+		memcpy(more, blocks, n_blocks * sizeof(Block));
+		if (blocks) FreeSysMemory(blocks);
+		blocks = more;
+		room_blocks += 64;
+	}
 	for (i = n_blocks; i > at; i--) blocks[i] = blocks[i - 1];
 	blocks[at].addr = addr; blocks[at].size = size;
 	n_blocks++;
@@ -165,19 +209,33 @@ int irxme::free(u32 addr)
 }
 
 /* ---- hooks ------------------------------------------------------------- */
+// Another part for the tables on both sides. The EE's comes from the memory for
+// plugins; if that is nearly full, without room for more calls in progress.
+static bool grow_hooks()
+{
+	constexpr u32 table = 64 + HOOKS_PER_PART * HOOK_SIZE;
+	int slots = SLOTS_PER_PART;
+	u32 at = irxme::alloc(table + slots * SLOT_SIZE);
+	if (!at) { slots = 0; at = irxme::alloc(table); }
+	if (!at) return false;
+	if (simple(OP_GROW, at, slots, 0, 0, 0) == 0 && hooks.grow()) return true;
+	return false;
+}
 static int add_hook(u32 addr, u32 flags, Callback *pre, Callback *post, void *user, u32 native, u32 slot)
 {
+	Hook *h = nullptr;
 	int id, r;
-	WaitSema(api_lock);
-	for (id = 0; id < MAX_HOOKS && hooks[id].used; id++) ;
-	if (id < MAX_HOOKS) {
-		hooks[id].pre = pre; hooks[id].post = post; hooks[id].user = user;
-		hooks[id].used = 1;
+	WaitSema(hook_lock);
+	for (id = 0; id < hooks.size() && hooks.at(id)->used; id++) ;
+	if (id < hooks.size() || grow_hooks()) {
+		h = hooks.at(id);
+		h->pre = pre; h->post = post; h->user = user;
+		h->used = true;
 	}
-	SignalSema(api_lock);
-	if (id == MAX_HOOKS) return ERR_FULL;
-	r = simple(OP_HOOK, id, addr, flags, native, slot);
-	if (r < 0) { hooks[id].used = 0; printf("[irxme] hook %08x failed: %x\n", (int)addr, r); return r; }
+	r = h ? simple(OP_HOOK, id, addr, flags, native, slot) : ERR_FULL;
+	if (h && r < 0) h->used = false;
+	SignalSema(hook_lock);
+	if (r < 0) { printf("[irxme] hook %08x failed: %x\n", (int)addr, r); return r; }
 	return id;
 }
 int irxme::hook(u32 func, Callback *pre, Callback *post, void *user)
@@ -196,9 +254,10 @@ int irxme::hook_native(u32 func, u32 repl, u32 slot)
 int irxme::unhook(int id)
 {
 	int r;
-	if (id < 0 || id >= MAX_HOOKS || !hooks[id].used) return ERR_ARG;
+	Hook *h = hooks.at(id);
+	if (!h || !h->used) return ERR_ARG;
 	r = simple(OP_UNHOOK, id, 0, 0, 0, 0);
-	if (!r) hooks[id].used = 0;
+	if (!r) h->used = false;
 	return r;
 }
 u32 irxme::temporary_string(Context &ctx, const char *s)
@@ -212,12 +271,11 @@ u32 irxme::temporary_string(Context &ctx, const char *s)
 }
 int irxme::on_frame(void (*cb)(void *), void *user)
 {
-	int i, r = ERR_FULL;
 	WaitSema(api_lock);
-	for (i = 0; i < MAX_FRAME; i++)
-		if (!frames[i].cb) { frames[i].user = user; frames[i].cb = cb; mbox.frame_on = 1; r = 0; break; }
+	Frame *f = frames.find([](Frame &x) { return !x.cb; });
+	if (f) { f->user = user; f->cb = cb; mbox.frame_on = 1; }
 	SignalSema(api_lock);
-	return r;
+	return f ? 0 : ERR_FULL;
 }
 
 /* ---- code that comes and goes ------------------------------------------ */
@@ -230,34 +288,40 @@ u32 irxme::find(u32 from, u32 to, const Pattern *pattern, int count)
 	end(c);
 	return at;
 }
-static void (*changed[8])(u32);
 static void after_code_change(Context &x)
 {
-	Channel *c = begin();
-	u32 gone[2] = { 0, 0 };
-	c->a[0] = game.code_start; c->a[1] = game.code_end;
-	if (!submit(c, OP_FORGET)) { gone[0] = c->r[0]; gone[1] = c->r[1]; }
-	end(c);
-	for (int id = 0; id < MAX_HOOKS; id++) if (gone[id >> 5] >> (id & 31) & 1) hooks[id].used = 0;
-	for (auto cb : changed) if (cb) cb(x.r[V0]);
+	simple(OP_FORGET, game.code_start, game.code_end, 0, 0, 0);
+	WaitSema(hook_lock);
+	for (int first = 0; first < hooks.size(); first += 32) {
+		u32 gone = simple(OP_GONE, first, 0, 0, 0, 0);
+		if (!mbox.dead) for (int i = 0; i < 32; i++) if (gone >> i & 1) hooks.at(first + i)->used = false;
+	}
+	SignalSema(hook_lock);
+	for (int i = 0; i < changed.size(); i++) if (auto cb = *changed.at(i)) cb(x.r[V0]);
 }
 int irxme::on_code_change(void (*cb)(u32))
 {
-	int i, r;
+	static bool hooked;
+	int r;
 	if constexpr (game.code_loader == 0) return ERR_ARG;
-	for (i = 0; i < 8 && changed[i]; i++) ;
-	if (i == 8) return ERR_FULL;
-	if (i == 0 && (r = hook(game.code_loader, nullptr, after_code_change)) < 0) return r;
-	changed[i] = cb;
+	if (!hooked && (r = hook(game.code_loader, nullptr, after_code_change)) < 0) return r;
+	hooked = true;
+	WaitSema(api_lock);
+	auto place = changed.find([](auto &c) { return !c; });
+	if (place) *place = cb;
+	SignalSema(api_lock);
+	if (!place) return ERR_FULL;
 	cb(0);
 	return 0;
 }
 
-static void (*loaded[4])();
 int irxme::on_loaded(void (*cb)())
 {
-	for (auto &l : loaded) if (!l) { l = cb; return 0; }
-	return ERR_FULL;
+	WaitSema(api_lock);
+	auto place = loaded.find([](auto &c) { return !c; });
+	if (place) *place = cb;
+	SignalSema(api_lock);
+	return place ? 0 : ERR_FULL;
 }
 
 /* ---- threads ----------------------------------------------------------- */
@@ -270,10 +334,9 @@ static void worker(void *arg)
 		while (c->ev_seq != c->ev_done) {
 			u32 seq = c->ev_seq;
 			if (c->ev_kind == EV_FRAME) {
-				for (i = 0; i < MAX_FRAME; i++)
-					if (frames[i].cb) frames[i].cb(frames[i].user);
-			} else if (c->ev_hook < MAX_HOOKS && hooks[c->ev_hook].used) {
-				Hook *h = &hooks[c->ev_hook];
+				for (i = 0; i < frames.size(); i++)
+					if (Frame *f = frames.at(i); f->cb) f->cb(f->user);
+			} else if (Hook *h = hooks.at(c->ev_hook); h && h->used) {
 				Callback *fn = c->ev_kind == EV_POST ? h->post : h->pre;
 				Context x{ c->gpr, c->fpr, c->ev_frame, h->user, c->cookie, c->skip, c };
 				if (fn) fn(x);
@@ -381,7 +444,7 @@ static void load_plugins(void *arg)
 		if (r < 0) printf("[irxme] %s: load failed (%d)\n", p, r);
 		else printf("[irxme] %s: %s\n", p, (res & 3) == MODULE_NO_RESIDENT_END ? "done, unloaded" : "loaded");
 	}
-	for (auto cb : loaded) if (cb) cb();
+	for (int i = 0; i < loaded.size(); i++) if (auto cb = *loaded.at(i)) cb();
 	mbox.boot_done = 1;
 	ExitDeleteThread();
 }
@@ -409,6 +472,7 @@ extern "C" int _start(int argc, char *argv[])
 	s.attr = 1; s.option = 0; s.initial = 1; s.max = 1;
 	ch0_lock = CreateSema(&s);
 	api_lock = CreateSema(&s);
+	hook_lock = CreateSema(&s);
 	for (i = 1; i < CHANNELS; i++) {
 		worker_tid[i] = spawn(worker, 0x1000, PRIORITY, (void *)-1);
 		if (worker_tid[i] <= 0) goto nomem;

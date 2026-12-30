@@ -133,12 +133,12 @@ u32 find(u32 from, u32 to, const Pattern *pattern, int count) asm("irxme_find");
 template <int N> u32 find(u32 from, u32 to, const Pattern (&pattern)[N]) { return find(from, to, pattern, N); }
 // Calls cb now, and again each time the game has put new code in place and not yet
 // run it. Hooks that were overwritten have been removed by then. Only for games
-// whose description has a code_loader, otherwise ERR_ARG. At most 8 in total.
+// whose description has a code_loader, otherwise ERR_ARG.
 // result: what the game's code loader returned, 0 for the call right away.
 int on_code_change(void (*cb)(u32 result)) asm("irxme_on_code_change");
 
-// Called once, after every plugin was loaded and before the game continues. At
-// most 4 in total. Works even if the drive with plugins.txt can't be read, when
+// Called once, after every plugin was loaded and before the game continues.
+// Works even if the drive with plugins.txt can't be read, when
 // something else than the core loads the module.
 int on_loaded(void (*cb)()) asm("irxme_on_loaded");
 

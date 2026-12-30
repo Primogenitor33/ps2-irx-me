@@ -8,7 +8,12 @@ constexpr unsigned int PROTOCOL = 1;
 
 constexpr int HOOK_CHANNELS = 4;                  // simultaneous IOP callbacks
 constexpr int CHANNELS = 1 + HOOK_CHANNELS;       // channel 0 = agent
-constexpr int MAX_HOOKS = 64;
+// The hook table starts with one part inside the agent and grows by one at a time,
+// from the memory for plugins. Each brings room for more hooked calls in progress.
+constexpr int HOOKS_PER_PART = 32;
+constexpr unsigned int HOOK_SIZE = 112;           // of a hook on the EE
+constexpr unsigned int SLOT_SIZE = 4096;          // of a hooked call in progress
+constexpr int FIRST_SLOTS = 8, SLOTS_PER_PART = 4;
 constexpr int MAX_PATTERN = 32;
 
 enum HookFlag : unsigned int {
@@ -29,7 +34,9 @@ enum Op : unsigned int {
 	OP_UNHOOK,                                    // a0=id
 	OP_FILL,                                      // a0=ee a1=byte a2=len
 	OP_FIND,                                      // a0=from a1=to a2=iop {word, mask}[] a3=count -> r0=ee or 0
-	OP_FORGET,                                    // a0=from a1=to: replaced area -> r0,r1: bit per hook whose place holds other code now
+	OP_FORGET,                                    // a0=from a1=to: replaced area. Gives up hooks whose place holds other code now
+	OP_GONE,                                      // a0=first id -> r0: bit for each of 32 hooks that is not in use
+	OP_GROW,                                      // a0=memory for another part of the hook table a1=number of slots behind it
 };
 
 // Every API call returns these as negative ints.

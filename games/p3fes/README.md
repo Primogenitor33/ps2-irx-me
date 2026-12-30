@@ -6,7 +6,7 @@ need a description of their own.
 | | |
 |---|---|
 | Folder next to the game | `irxme\p3fes` |
-| Memory for plugins | 883 KB, `009D0000`-`00AACC80` |
+| Memory for plugins | 961 KB, `009BC800`-`00AACC80` |
 | Addresses | [`p3fes.hpp`](p3fes.hpp) |
 | Plugins | [`hostfs`](plugins/hostfs) replaces files, [`filelog`](plugins/filelog) logs what the game opens |
 

@@ -53,15 +53,20 @@ struct Game {
 	constexpr address any_module_load() const { return load_module_hook ? load_module_hook : trigger; }
 
 	static constexpr unsigned int LOADER_SIZE = 0x300;
-	static constexpr unsigned int AGENT_SIZE = 0x23000;
+	static constexpr unsigned int AGENT_SIZE = 0xF800;
 	static constexpr unsigned int MIN_HEAP = 0x10000;
-	// Below 0x100000 lies memory of the console's start-up program. From here on
-	// neither the kernel, nor Neutrino, nor most games use it.
-	static constexpr address LOW_MEMORY = 0x000C0000;
-	constexpr address loader() const { return memory_start; }
-	constexpr address agent() const { return memory_start + LOADER_SIZE; }
-	constexpr address heap() const { return agent() + AGENT_SIZE; }
-	constexpr address heap_end() const { return memory_end; }
+	// Below 0x100000 lies memory of the console's start-up program, which most games
+	// never touch. The kernel uses the first part. From here on it is Neutrino's until
+	// the game resets the IOP, which is before plugins are loaded. What has to be
+	// there earlier, the loader and the agent, goes to the top, where Neutrino never is.
+	static constexpr address LOW_MEMORY = 0x00095000, NEUTRINO_END = 0x000D0000;
+	constexpr bool low() const { return memory_start < 0x00100000; }
+	constexpr address loader() const { return low() ? memory_end - AGENT_SIZE - LOADER_SIZE : memory_start; }
+	constexpr address agent() const { return loader() + LOADER_SIZE; }
+	constexpr address heap() const { return low() ? memory_start : agent() + AGENT_SIZE; }
+	constexpr address heap_end() const { return low() ? loader() : memory_end; }
+	// Size of an IRXME_EE_SLOT
+	constexpr unsigned int ee_slot() const { return heap_end() - heap() >= 0xA0000 ? 0x10000 : 0x4000; }
 	constexpr bool has_neutrino() const { return neutrino.elf != nullptr; }
 };
 
@@ -106,7 +111,8 @@ constexpr const char *problem(const Game &g)
 		if (t && t + 8 > g.entry && t < g.entry + 8) return "trigger overlaps entry";
 	if (g.memory_start % 16 || g.memory_end % 16) return "memory: must be 16-byte aligned";
 	if (g.memory_start < Game::LOW_MEMORY || g.memory_end > 0x02000000) return "memory: outside the game's RAM";
-	if (g.memory_end < g.heap() + Game::MIN_HEAP) return "memory: at least 0x33300 bytes are needed";
+	if (g.memory_end < g.memory_start + Game::LOADER_SIZE + Game::AGENT_SIZE + Game::MIN_HEAP) return "memory: at least 0x1FB00 bytes are needed";
+	if (g.low() && (g.memory_end > 0x00100000 || g.loader() < Game::NEUTRINO_END)) return "memory: below 0x100000 it has to end near 0x100000";
 	for (const auto &p : g.patches)
 		if (p.at && !code(p.at)) return "patches: bad address";
 	if (g.has_neutrino()) {

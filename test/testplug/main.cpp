@@ -7,6 +7,7 @@ extern "C" {
 using namespace irxme;
 #define V(n) (0x300000 + 4 * (n))
 #define T(c) do { n++; if (!(c)) { bad++; printf("FAIL line %d\n", __LINE__); } } while (0)
+static int many_frames;
 static int n, bad, frames, chain1, chain2;
 static void sum_pre(Context &c) { c.r[A0] = 100; c.cookie = 1; }
 static void sum_post(Context &c) { c.r[V0] += c.cookie; }
@@ -44,6 +45,7 @@ static void late(void *u)
 	Call k; u32 i;
 	while (!get<u32>(V(10))) DelayThread(1000);
 	T(chain1 == 1 && chain2 == 1);
+	T(many_frames >= 20 && many_frames % 20 == 0);
 	T(unhook((int)((u32 *)u)[0]) == ERR_BUSY);   /* bottom of the chain */
 	T(unhook((int)((u32 *)u)[1]) == 0);
 	memset(&k, 0, sizeof(k)); k.func = 0x310000;
@@ -58,6 +60,42 @@ static void late(void *u)
 	printf("late: %d checks, %d bad\n", n, bad);
 	put<u32>(V(11), bad ? 2 : 1);
 	ExitDeleteThread();
+}
+// Far more of everything than fits into the tables' first parts.
+static int hits;
+static void many_hit(Context &c) { hits++; c.r[A0] += (u32)c.user; }
+static void stack_before(Context &c) { c.r[A0] += 1; }
+static void stack_after(Context &c) { c.r[V0] += 1; }
+static void many_frame(void *) { many_frames++; }
+static void many()
+{
+	constexpr int N = 200;
+	static int id[N];
+	static u32 block[150];
+	int i, ok = 0;
+	const u32 code = alloc(16 * N);                 // f(x) = x + 1 + i
+	T(code != 0);
+	for (i = 0; i < N; i++) {
+		const u32 f[4] = { 0x24820000u | i, 0x24420001, 0x03E00008, 0 };
+		patch_code(code + 16 * i, f, 16);
+	}
+	for (i = 0; i < N; i++) ok += (id[i] = hook(code + 16 * i, many_hit, nullptr, (void *)(1000 + i))) >= 0;
+	T(ok == N);
+	for (i = ok = 0; i < N; i++) ok += call(code + 16 * i, 5) == u32(5 + 1000 + i + 1 + i);
+	T(ok == N && hits == N);
+	for (i = ok = 0; i < N; i++) ok += unhook(id[i]) == 0;
+	T(ok == N);
+	for (i = ok = 0; i < N; i++) ok += call(code + 16 * i, 5) == u32(5 + 1 + i);
+	T(ok == N && hits == N);
+	for (i = ok = 0; i < 12; i++) ok += hook(code, stack_before, stack_after, (void *)i) == i + id[0];   // the places are used again
+	T(ok == 12);
+	T(call(code, 5) == 5 + 12 + 1 + 12);
+	for (i = ok = 0; i < 150; i++) ok += (block[i] = alloc(16)) != 0;
+	T(ok == 150);
+	for (i = ok = 0; i < 150; i++) ok += free(block[i]) == 0;
+	T(ok == 150);
+	for (i = ok = 0; i < 20; i++) ok += on_frame(many_frame) == 0;
+	T(ok == 20);
 }
 IRXME_PLUGIN("testplug", 1, 0)
 {
@@ -100,6 +138,7 @@ IRXME_PLUGIN("testplug", 1, 0)
 	T(on_frame(frame, 0) == 0);
 	T(find(0x300000, 0x300040, { { 0x12345678 } }) == 0);
 	T(on_code_change(code_changed) == (game.code_loader ? 0 : ERR_ARG));
+	many();
 	t.attr = TH_C; t.option = 0; t.thread = late; t.stacksize = 0x1000; t.priority = 50;
 	StartThread(CreateThread(&t), ids);
 	printf("boot: %d checks, %d bad\n", n, bad);

@@ -29,7 +29,7 @@ inline constexpr irxme::Game game{
 	.code_start       = 0x0015EF00,
 	.code_end         = 0x00300000,             // the longest one seen so far ends below 00250000
 
-	.memory_start = 0x000C0000,                 // below the program, nobody uses it
+	.memory_start = 0x00095000,                 // below the program, nobody uses it
 	.memory_end   = 0x00100000,
 	.patches = {},
 
