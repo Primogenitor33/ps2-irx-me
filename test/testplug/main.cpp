@@ -2,6 +2,7 @@
 #include <ee.hpp>
 extern "C" {
 #include <sysclib.h>
+#include <sysmem.h>
 #include <thbase.h>
 }
 using namespace irxme;
@@ -97,6 +98,40 @@ static void many()
 	for (i = ok = 0; i < 20; i++) ok += on_frame(many_frame) == 0;
 	T(ok == 20);
 }
+// Out of memory: an error, nothing lost, and everything from before still works.
+static int deep_hits;
+static void deep_hit(Context &) { deep_hits++; }
+static void run_out()
+{
+	static u32 block[64];
+	static int id[400];
+	int i, made = 0, blocks = 0, before = hits;
+	const u32 code = alloc(16 * 400);
+	T(code != 0);
+	for (i = 0; i < 400; i++) { const u32 f[4] = { 0x24820000u | i, 0x24420001, 0x03E00008, 0 }; patch_code(code + 16 * i, f, 16); }
+	for (u32 size = 0x80000; size >= 1024; ) { u32 a = blocks < 64 ? alloc(size) : 0; if (a) block[blocks++] = a; else size /= 2; }
+	for (i = 0; i < 400 && (id[i] = hook(code + 16 * i, many_hit, nullptr, (void *)1)) >= 0; i++) made++;
+	T(made < 400 && id[made] == ERR_FULL);                       // the EE side is full
+	T(call(code + 16 * made, 5) == u32(5 + made + 1) && hits == before);
+	T(made == 0 || (call(code, 5) == 7 && hits == before + 1));
+	while (blocks) free(block[--blocks]);
+
+	void *iop[64]; int k = 0;                              // and now the IOP side
+	for (int size = 0x40000; size >= 256; ) { void *p = k < 64 ? AllocSysMemory(0, size, nullptr) : nullptr; if (p) iop[k++] = p; else size /= 2; }
+	for (; made < 400 && (id[made] = hook(code + 16 * made, many_hit, nullptr, (void *)1)) >= 0; made++) ;
+	const u32 room = alloc(0x5000);
+	T(made < 400 && id[made] == ERR_FULL && room);
+	free(room);
+	for (i = 0; i < 30; i++) hook(code + 16 * made, many_hit);       // failing again and again costs nothing
+	T(alloc(0x5000) == room);
+	free(room);
+	while (k) FreeSysMemory(iop[--k]);
+	for (i = 0; i < made; i++) unhook(id[i]);
+
+	i = hook(ee::deep, deep_hit);                           // 150 calls of one hooked function at the same time
+	T(i >= 0 && call(ee::deep, 150) == 150 && deep_hits > 8 && deep_hits < 151);
+	unhook(i);
+}
 IRXME_PLUGIN("testplug", 1, 0)
 {
 	static u8 a[700], b[700];
@@ -139,6 +174,7 @@ IRXME_PLUGIN("testplug", 1, 0)
 	T(find(0x300000, 0x300040, { { 0x12345678 } }) == 0);
 	T(on_code_change(code_changed) == (game.code_loader ? 0 : ERR_ARG));
 	many();
+	run_out();
 	t.attr = TH_C; t.option = 0; t.thread = late; t.stacksize = 0x1000; t.priority = 50;
 	StartThread(CreateThread(&t), ids);
 	printf("boot: %d checks, %d bad\n", n, bad);

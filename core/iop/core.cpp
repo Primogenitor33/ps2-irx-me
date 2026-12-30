@@ -53,6 +53,14 @@ public:
 		room += N;
 		return true;
 	}
+	void undo()                                     // takes back a grow() nobody has used yet
+	{
+		Part *p = &first;
+		while (p->next && p->next->next) p = p->next;
+		FreeSysMemory(p->next);
+		p->next = nullptr;
+		room -= N;
+	}
 	// The first item that is free, after growing if necessary. nullptr: no memory.
 	template <class F> T *find(F free)
 	{
@@ -215,10 +223,12 @@ static bool grow_hooks()
 {
 	constexpr u32 table = 64 + HOOKS_PER_PART * HOOK_SIZE;
 	int slots = SLOTS_PER_PART;
+	if (!hooks.grow()) return false;
 	u32 at = irxme::alloc(table + slots * SLOT_SIZE);
 	if (!at) { slots = 0; at = irxme::alloc(table); }
-	if (!at) return false;
-	if (simple(OP_GROW, at, slots, 0, 0, 0) == 0 && hooks.grow()) return true;
+	if (at && simple(OP_GROW, at, slots, 0, 0, 0) == 0) return true;
+	if (at) irxme::free(at);
+	hooks.undo();
 	return false;
 }
 static int add_hook(u32 addr, u32 flags, Callback *pre, Callback *post, void *user, u32 native, u32 slot)
@@ -359,6 +369,21 @@ static void post_mortem(void)
 		       i, c->ev_done, c->ev_seq, c->ev_kind, c->ev_hook, c->rq_ack, c->rq_seq, c->op);
 	}
 }
+// Mods that miss something should not have to guess why. At most five times a second.
+static void report()
+{
+	static u32 rounds, missed, dropped;
+	if (++rounds < 200000 / POLL_US) return;
+	rounds = 0;
+	if (mbox.missed != missed) {
+		printf("[irxme] %d hooked calls ran without the mods' code: too many at the same time\n", (int)(mbox.missed - missed));
+		missed = mbox.missed;
+	}
+	if (mbox.dropped != dropped) {
+		printf("[irxme] %d callbacks were skipped: too many at the same time\n", (int)(mbox.dropped - dropped));
+		dropped = mbox.dropped;
+	}
+}
 static void dispatcher(void *arg)
 {
 	u32 seen[CHANNELS];
@@ -370,6 +395,7 @@ static void dispatcher(void *arg)
 				seen[i] = mbox.ch[i].ev_seq;
 				WakeupThread(worker_tid[i]);
 			}
+		report();
 		if (mbox.dead) { int k; CpuSuspendIntr(&k); for (i = 0; i < (int)sizeof(mbox) / 4; i++) ((u32 *)&snap)[i] = ((volatile u32 *)&mbox)[i]; CpuResumeIntr(k); post_mortem(); ExitDeleteThread(); }
 		DelayThread(POLL_US);
 	}
@@ -402,6 +428,25 @@ static int right_game(const char *file, char *other, int max)
 		}
 	close(fd);
 	return r;
+}
+// The game's drivers load after us, and without them it can freeze. True if there is
+// enough memory for this plugin and for them. Says why if not.
+static bool enough_memory(const char *file, const char *name)
+{
+	struct { u8 magic[28]; u32 programs; u8 rest[10]; u16 size, count; } elf;
+	struct { u32 type, offset, address, physical, in_file, in_memory, flags, align; } part;
+	int fd = open(file, O_RDONLY), needed = 0;
+	if (fd < 0) return true;             /* LoadStartModule will complain */
+	if (::read(fd, &elf, sizeof(elf)) == sizeof(elf))
+		for (int i = 0; i < elf.count; i++) {
+			lseek(fd, elf.programs + i * elf.size, SEEK_SET);
+			if (::read(fd, &part, sizeof(part)) == sizeof(part) && part.type == 1) needed += part.in_memory;
+		}
+	close(fd);
+	const int left = (int)QueryTotalFreeMemSize() - (int)game.iop_reserve();
+	if (needed + 2048 <= left) return true;
+	printf("[irxme] %s: not loaded, it needs %d KB and only %d KB of IOP memory are left for mods\n", name, (needed + 3071) / 1024, left > 0 ? left / 1024 : 0);
+	return false;
 }
 static void load_plugins(void *arg)
 {
@@ -439,12 +484,16 @@ static void load_plugins(void *arg)
 			printf("[irxme] %s: not loaded, it was built for %s and this is " IRXME_GAME_ID "\n", p, other);
 			continue;
 		}
+		if (!enough_memory(path, p)) continue;
 		res = 0;
 		r = LoadStartModule(path, n, n ? a : 0, &res);
 		if (r < 0) printf("[irxme] %s: load failed (%d)\n", p, r);
 		else printf("[irxme] %s: %s\n", p, (res & 3) == MODULE_NO_RESIDENT_END ? "done, unloaded" : "loaded");
 	}
 	for (int i = 0; i < loaded.size(); i++) if (auto cb = *loaded.at(i)) cb();
+	n = (int)QueryTotalFreeMemSize() - (int)game.iop_reserve();
+	if (n < 0) printf("[irxme] warning: mods took %d KB of IOP memory that the game may need\n", -n / 1024 + 1);
+	else printf("[irxme] memory left for more mods: %d KB\n", n / 1024);
 	mbox.boot_done = 1;
 	ExitDeleteThread();
 }
@@ -478,7 +527,7 @@ extern "C" int _start(int argc, char *argv[])
 		if (worker_tid[i] <= 0) goto nomem;
 		StartThread(worker_tid[i], (void *)i);
 	}
-	if (spawn(dispatcher, 0x600, PRIORITY - 1, 0) <= 0) goto nomem;
+	if (spawn(dispatcher, 0x800, PRIORITY - 1, 0) <= 0) goto nomem;
 	tid = spawn(load_plugins, 0x1000, PRIORITY + 1, (void *)-1);
 	if (tid <= 0) goto nomem;
 

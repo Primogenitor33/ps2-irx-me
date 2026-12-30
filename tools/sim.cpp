@@ -426,10 +426,24 @@ void Machine::iop_step(Thread &t)
 	else if (is("thsemap", 8)) { if (auto &s = iop_semaphores.at(a[0]); s.count) s.count--; else { t.state = Thread::Waiting; t.wait = a[0]; } }
 	else if (library == "intrman") {}
 	else if (is("sysmem", 4)) {                       // AllocSysMemory: real memory holds leftovers
-		result = allocate(a[1]);
-		for (u32 i = 0; i < a[1]; i++) iop.memory.at(result + i) = 0xCC;
+		if (a[1] > free_memory()) result = 0;
+		else {
+			const u32 before = heap;
+			result = allocate(a[1]);
+			blocks[result] = { before, heap, false };
+		}
+		if (result) for (u32 i = 0; i < a[1]; i++) iop.memory.at(result + i) = 0xCC;
 	}
-	else if (is("sysmem", 5)) for (u32 i = 0; i < 16; i++) iop.memory.at(a[0] + i) = 0xDD;   // FreeSysMemory
+	else if (is("sysmem", 7) || is("sysmem", 8)) result = free_memory();
+	else if (is("sysmem", 5)) {                       // FreeSysMemory: only what is on top can be used again
+		if (!blocks.contains(a[0]) || blocks[a[0]].freed) fail("FreeSysMemory: {:x} is not allocated", a[0]);
+		std::fill(&iop.memory.at(a[0]), &iop.memory.at(blocks[a[0]].end - 1) + 1, u8{0xDD});
+		blocks[a[0]].freed = true;
+		while (!blocks.empty() && blocks.rbegin()->second.freed && blocks.rbegin()->second.end == heap) {
+			heap = blocks.rbegin()->second.before;
+			blocks.erase(std::prev(blocks.end()));
+		}
+	}
 	else if (is("sifman", 29)) result = 1;
 	else if (is("sifman", 7)) {
 		u32 from = iop.word(a[0]), to = iop.word(a[0] + 4), size = iop.word(a[0] + 8);
@@ -449,6 +463,11 @@ void Machine::iop_step(Thread &t)
 		if (!p.starts_with("host:")) fail("open: {}", p);
 		if (fs::is_regular_file(host_path(p))) { files[next_file] = { load(host_path(p)), 0 }; result = static_cast<u32>(next_file++); }
 		else result = static_cast<u32>(-2);
+	}
+	else if (is("ioman", 8)) {
+		File &f = files.at(static_cast<int>(a[0]));
+		const std::size_t from = a[2] == 0 ? 0 : a[2] == 1 ? f.at : f.data.size();
+		result = static_cast<u32>(f.at = std::min(f.data.size(), from + a[1]));
 	}
 	else if (is("ioman", 5)) files.erase(static_cast<int>(a[0]));
 	else if (is("ioman", 6)) {

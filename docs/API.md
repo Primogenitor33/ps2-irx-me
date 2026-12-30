@@ -133,6 +133,15 @@ edits. Always called as `install(ee::payload)`, with `ee.hpp` from the build.
 | Hooked calls in progress | 8, and 4 more with each further 32 hooks. Beyond that the original runs without callbacks |
 | Callback stack | 4 KB |
 
+## Out of memory
+
+- **Memory for plugins (EE):** `alloc` returns 0, `reserve`, `install` and the hook functions return `ERR_FULL`. What
+  is already in use keeps working. Check the results and unload your plugin with `MODULE_NO_RESIDENT_END` if it can't work.
+- **IOP memory:** the core refuses a plugin that would take what the game's own drivers need, says so in the log, and
+  goes on with the next one. It only knows the size of the module. Memory and threads you create later count too, so keep
+  them small.
+- The log says how much is left after all plugins are loaded, and when hooked calls had to run without callbacks.
+
 ## Errors
 
 | Code | Meaning |

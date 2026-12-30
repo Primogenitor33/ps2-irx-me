@@ -76,7 +76,7 @@ struct Mailbox {
 	volatile unsigned int vblank;                 // EE : counter
 	volatile unsigned int dropped;                // EE : events lost (all channels busy)
 	volatile unsigned int alive;                  // EE : agent runs, plugins may start
-	volatile unsigned int pad;
+	volatile unsigned int missed;                 // EE : hooked calls that ran without callbacks, no slot was free
 	Channel ch[CHANNELS];
 };
 

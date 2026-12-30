@@ -39,7 +39,7 @@ fs::path Tests::host(std::string_view plugins, const std::vector<std::string> &f
 {
 	fs::path d = temporary_folder();
 	fs::copy(dist / "next_to_game", d, fs::copy_options::recursive);
-	for (auto p : { "testplug", "anyplug" }) fs::copy(build / "test" / (std::string(p) + ".irx"), d / folder);
+	for (auto p : { "testplug", "anyplug", "bigplug" }) fs::copy(build / "test" / (std::string(p) + ".irx"), d / folder);
 	fs::copy(build / "test/wrong/template.irx", d / folder / "wrong.irx");
 	save(d / folder / "plugins.txt", plugins);
 	for (auto &f : files) save(d / f, std::string_view("x"));
@@ -101,6 +101,8 @@ static void general_tests(Tests &t)
 		normal(m.calls) == P && contains(m.log, "wrong.irx: not loaded, it was built for") && !contains(m.log, "[template]") && contains(m.log, "[any] works"), m.log);
 
 	d = t.host("anyplug.irx\n");
+	m = simulate(t.host("bigplug.irx\nanyplug.irx\n"));
+	t.expect("plugin that takes the game's IOP memory is refused, the next one loads", contains(m.log, "bigplug.irx: not loaded, it needs") && !contains(m.log, "[big]") && contains(m.log, "[any]"), m.log);
 	auto other = std::ranges::find_if(all_games, [&](auto &e) { return &e.game != &g && fs::exists(folders(e).build / "irxme.irx"); });
 	if (other != all_games.end()) {
 		fs::copy_file(folders(*other).build / "irxme.irx", d / t.folder / "irxme.irx", fs::copy_options::overwrite_existing);
@@ -125,6 +127,7 @@ static void general_tests(Tests &t)
 	t.expect("SDK self-test: memory, alloc, call, hooks, threads, frames", all && !contains(m.log, "FAIL") && contains(m.log, "late:"), m.log + text(m.calls));
 	std::smatch s;
 	for (std::string rest = m.log; std::regex_search(rest, s, std::regex(R"(\w+: \d+ checks, \d+ bad)")); rest = s.suffix()) say("     {}", s[0].str());
+	t.expect("skipped hooks are reported", contains(m.log, "hooked calls ran without the mods' code"), m.log);
 	std::string where;
 	for (u32 a : m.ee.unaligned) where += std::format(" {:08X}", a);
 	t.expect("stack always 16-byte aligned, also in plugins' C++ code", m.ee.unaligned.empty(), where);

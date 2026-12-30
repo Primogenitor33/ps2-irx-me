@@ -47,8 +47,12 @@ struct Game {
 
 	address memory_start, memory_end;   // everything in between is ours
 	MemoryPatch patches[8];             // words that keep the game out of it
+	// Bytes of IOP memory the game's own drivers and sound need after ours. The core
+	// refuses plugins that would take it away. 0: not measured, a guess is used.
+	unsigned int iop_needed;
 	Neutrino neutrino;
 
+	constexpr unsigned int iop_reserve() const { return iop_needed ? iop_needed : 0x100000; }
 	// A function that runs for each module, whether by path or from memory.
 	constexpr address any_module_load() const { return load_module_hook ? load_module_hook : trigger; }
 
@@ -113,6 +117,7 @@ constexpr const char *problem(const Game &g)
 	if (g.memory_start < Game::LOW_MEMORY || g.memory_end > 0x02000000) return "memory: outside the game's RAM";
 	if (g.memory_end < g.memory_start + Game::LOADER_SIZE + Game::AGENT_SIZE + Game::MIN_HEAP) return "memory: at least 0x1FB00 bytes are needed";
 	if (g.low() && (g.memory_end > 0x00100000 || g.loader() < Game::NEUTRINO_END)) return "memory: below 0x100000 it has to end near 0x100000";
+	if (g.iop_needed > 0x1C0000) return "iop_needed: more than there is";
 	for (const auto &p : g.patches)
 		if (p.at && !code(p.at)) return "patches: bad address";
 	if (g.has_neutrino()) {

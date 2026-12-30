@@ -21,6 +21,8 @@ inline constexpr irxme::Game game{
 	.memory_end   = 0x00AACC80,
 	.patches = { { 0x0077F494, 0x009ACC80, 0x00AACC80, "move the heap start up by 1 MiB" } },
 
+	.iop_needed = 896 * 1024,               // 850 KB measured in the opening and after loading a saved game
+
 	.neutrino = {
 		.elf          = "SLUS_216.21",
 		.hook         = 0x00100208,             // "jal main", after the caches were flushed

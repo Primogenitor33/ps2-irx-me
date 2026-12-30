@@ -32,6 +32,7 @@ inline constexpr irxme::Game game{
 	.memory_start = 0x00095000,                 // below the program, nobody uses it
 	.memory_end   = 0x00100000,
 	.patches = {},
+	.iop_needed = 1472 * 1024,                  // 1456 KB measured in the title screen and the first level
 
 	.neutrino = {
 		.elf          = "SCUS_971.99",

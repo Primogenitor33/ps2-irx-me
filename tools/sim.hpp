@@ -103,8 +103,11 @@ private:
 	std::unordered_map<u32, Import> imports;
 	struct File { Bytes data; std::size_t at; };
 	std::map<int, File> files;
+	struct Block { u32 before, end; bool freed; };
+	std::map<u32, Block> blocks;                // from AllocSysMemory
 	int next_file = 3, modules = 0;
 	u32 heap = 0x30000;
+	u32 free_memory() const { return heap + 0x1000 < 0x1f0000 ? 0x1ef000 - heap : 0; }
 	u64 sequence = 0;
 	bool done = false;
 

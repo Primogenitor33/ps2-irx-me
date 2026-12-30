@@ -7,6 +7,8 @@
 - Games that replace their own code: `on_code_change()` and `find()`.
 - Plugin memory below `00100000`, which needs no patch to the game: 365 KB.
 - **No limit on hooks any more**, nor on per-frame callbacks and memory blocks. The tables grow as needed.
+- A plugin that would take the IOP memory the game needs is refused, with a message, instead of freezing the game.
+- The log says when hooked calls ran without the mods' code, and how much memory is left.
 - 78 KB more memory for plugins in every game.
 - `irxme disc entries`, `entry`, `unwad` and `wad` for Ratchet & Clank's disc.
 - `irxme kit` packs everything for a test on a real console, with a self-test that shows its results

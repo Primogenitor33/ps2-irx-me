@@ -474,11 +474,12 @@ static int on_vblank(int)
 }
 static void agent(void *)
 {
-	u32 n = 0, last;
+	u32 n = 0, last, missed = 0;
 	for (;;) {
 		kernel(WaitSema, vsema);
 		if (!link_up()) continue;
 		iop_wr(MB(vblank), ++n);
+		if (slot_misses != missed) iop_wr(MB(missed), missed = slot_misses);
 		if (iop_rd(MB(frame_on))) event(0, EV_FRAME, 0);
 		if (!poll_request(0, &ch0_ack, 0)) continue;
 		/* stay a moment for follow-up requests from the same IOP thread */

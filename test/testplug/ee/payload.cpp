@@ -2,6 +2,11 @@
 IRXME_ORIGINAL(int, original, int);
 IRXME_FUNCTION(int, sum9, 0x310000, int, int, int, int, int, int, int, int, int);
 IRXME_EXPORT int native(int x) { return original(x + 40) ? 0x7777 : 0; }
+IRXME_EXPORT __attribute__((noinline)) int deep(int n)      /* calls itself, so hooks on it pile up */
+{
+	int (*volatile again)(int) = deep;
+	return n ? again(n - 1) + 1 : 0;
+}
 IRXME_SHARED(u32, target);
 IRXME_REPLACE(00300100, volatile u32 *, &target);      /* a word of the "game" that points here */
 IRXME_CODE(".globl counter_code\n counter_code: lui $2, %hi(target)\n jr $31\n lw $2, %lo(target)($2)");
