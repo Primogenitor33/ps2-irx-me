@@ -7,9 +7,9 @@ about: Something doesn't load, crashes or behaves differently
 
 **Game, version and serial (SLUS-...):**
 
-**PCSX2 version and operating system:**
+**PCSX2 version and operating system, or the console's model (SCPH-...):**
 
-**What do you boot?** (.iso, .chd or an extracted ELF)
+**What do you boot?** (.iso, .chd or an extracted ELF. On a console: where the game and the mods are, and your `irxme.cfg`)
 
 **Contents of `irxme/<game>/plugins.txt`:**
 
@@ -17,6 +17,7 @@ about: Something doesn't load, crashes or behaves differently
 
 **Does it happen with only `hostfs.irx` in `plugins.txt`?**
 
-**PCSX2 log** (attach `emulog.txt`; use `hostfs.irx -vv` if a file isn't replaced):
+**PCSX2 log** (attach `emulog.txt`; use `hostfs.irx -vv` if a file isn't replaced). On a console, a photo of
+the TV with `screen = log` in `irxme.cfg`:
 
 Please don't attach game files, BIOS files or save states.

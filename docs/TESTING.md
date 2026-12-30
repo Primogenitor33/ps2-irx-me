@@ -43,9 +43,14 @@ all enabled. This combination exposed bugs that no single plugin did.
 ## Release
 
 1. Update `VERSION` and `CHANGELOG.md`.
-2. `./irxme release` builds, tests and writes one `release/*.zip` per game.
-3. Try the zip with the real game.
-4. Tag `v<version>` and push. The workflow in `.github/workflows/build.yml` creates a draft
-   release with the files.
+2. `./irxme release` builds, tests and writes the download for PCSX2, `release/*-pcsx2.zip`. `./irxme console --neutrino FOLDER` adds the
+   one for real consoles, [`release/*-console.zip`](../console).
+3. Try the zips with the real games.
+4. Create the tag `v<version>` on GitHub or with git. The workflow in `.github/workflows/build.yml` builds everything again, tests it and
+   publishes the files, with this version's part of the changelog as the text. If you create the release on GitHub yourself, it adds the
+   files to it.
+
+The workflow downloads the Neutrino release named in it. After changing the version there, check that `tools/patches.cpp` and
+`tools/savings.cpp` still find what they change.
 
 Never commit or attach game files, BIOS files, or archives edited from the disc.

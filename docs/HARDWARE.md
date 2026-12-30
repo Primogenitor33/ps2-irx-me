@@ -1,13 +1,8 @@
-# Real console (experimental)
+# Real console
 
-**Works on a real console**, an SCPH-50001 with a USB drive:
-
-- Persona 3 FES from an ISO on the USB drive: the self-test passed, and mods worked.
-- Ratchet & Clank from its disc: the self-test passed, and replaced files and a plugin in main RAM worked.
-- The same with the mods on the internal hard disk (APA), started from a USB drive.
-
-The launcher and writing files have only been checked in PCSX2 with emulated drives, which are more forgiving. Back up
-your memory cards before you try it.
+Mods run on a real PS2 as they do in PCSX2. **To play, download the console package** from the
+[latest release](https://github.com/Primogenitor33/ps2-irx-me/releases/latest) and follow its `README.txt`. This page has the details.
+Back up your memory cards before you play with mods.
 
 A console can't read pnach files and has no `host:`. [Neutrino](https://github.com/rickgaiser/neutrino)
 fills both gaps: it applies the patches, loads the core, and keeps the drivers for your drive
@@ -15,14 +10,16 @@ running during the game. Its own files stay as they are.
 
 You need:
 
-- Neutrino **1.9.0-beta6** or a later version with cheat support. 1.8.0 can't apply the patches.
+- Neutrino **1.9.0-beta6** or a later version with cheat support. 1.8.0 can't apply the patches. The console package
+  contains it.
 - A way to start homebrew, for example uLaunchELF.
 - A drive formatted as FAT32 or exFAT (an ISO over 4 GB needs exFAT), or the PS2's internal hard disk in its own format (APA).
 - The game as an original disc or an ISO.
 
 ## The launcher
 
-`irxme console --neutrino FOLDER` packs everything for a drive: `irxme.elf`, `neutrino/` with our files, and `mods/`. The
+The console package has everything for a drive: `irxme.elf`, `neutrino/` with our files, and `mods/`. To make it yourself,
+use `irxme console --neutrino FOLDER`. The
 output of a mod manager with the folders `mods` and `neutrino` is copied over it. [`console/README.txt`](../console/README.txt)
 is the guide for players.
 
@@ -55,8 +52,8 @@ The rest of this page is for using Neutrino without the launcher.
 
 ## Set it up
 
-1. Copy the two files from `neutrino/modules` and the ones from `neutrino/config` into the folders
-   of the same name in your Neutrino folder.
+1. Use the `neutrino` folder of the console package. Or copy its `modules/irxme-<game>.irx`, `modules/irxmefs.irx` and
+   `config/irxme-*.toml` into the folders of the same name of another Neutrino.
 2. Create `mods/<game>` on the drive and put there what goes next to the game on a PC:
 
 ```
@@ -81,7 +78,7 @@ Neutrino's command line decides both, and only loads the drivers for the drive y
 | Hard disk, installed as for HDLoader or OPL | the same disk | `neutrino.elf -bsd=ata -bsdfs=hdl "-dvd=hdl:Persona 3 FES" -cfg=irxme-p3fes` |
 | Disc | hard disk | `neutrino.elf -bsd=ata -cfg=irxme-p3fes-disc` |
 
-Use `-bsd=mx4sio` or `-bsd=ilink` for other drives, and `-bsd=ata` also for a FAT32 or exFAT hard disk. These have not been tried. Without
+Use `-bsd=mx4sio` or `-bsd=ilink` for other drives, and `-bsd=ata` also for a FAT32 or exFAT hard disk. Without
 the launcher, ISO and mods must be on the same drive. The network and MMCE drivers don't work with this yet, because
 they are not block devices.
 
@@ -99,9 +96,6 @@ To use another folder than `/mods/p3fes`, change `root=` in `config/irxme-p3fes.
 - **The mods** go into the folder `mods/p3fes` of any normal (PFS) partition, such as `+OPL` or `__common`. wLaunchELF can copy
   them there from a USB drive, and pfsshell from a PC. The first partition that has the folder is used.
 - Neutrino itself can stay on a USB drive or memory card.
-
-Tested in PCSX2 with a disk made by pfsshell and hdl-dump: both games with mods from the disk, and Ratchet & Clank from
-its disc with mods from the disk. Mods for Ratchet & Clank from such a disk worked on an SCPH-50001.
 
 ## Writing files
 
@@ -127,8 +121,6 @@ again. Copy the file to the drive as a whole, never create it there with a tool 
 FAT32, exFAT and APA drives, for up to 64 files with paths of up to 51 letters. It takes 7 KB of IOP memory, but only once
 something has been written.
 
-Tested in PCSX2 with emulated USB and hard drives, including the file the launcher makes. Not tested on a real console.
-
 PCSX2 doesn't need it: there `host:` writes ordinary files.
 
 ## IOP memory
@@ -146,7 +138,7 @@ memory they can do without: ask for it in [`on_loaded()`](API.md#after-loading),
 
 `irxme console` makes the smaller driver and `bsd-usb-small.toml` next to Neutrino's own files, which stay as they are. The
 launcher uses it for games that list it. Without the launcher, use `-bsd=usb-small`. In PCSX2 it reads as fast as the normal
-one. Not tested on a real console.
+one.
 
 A game can also have room again once its drivers have what they need. Ratchet & Clank does: its sound driver wants 240 KB in one
 piece, and whatever keeps that free can be used afterwards. A plugin that doesn't fit at first then waits, and loads right
@@ -154,6 +146,23 @@ after the drivers, before the first picture. The log says so. Nothing has to be 
 decides who waits, so put plugins that replace files or change the game's start first. A plugin whose file is large itself
 may not find two pieces of memory at that point, one for the file and one for the module: then it isn't loaded, and only the
 log tells. For a game, this is `late_load` and `iop_needed_late` in its `game.hpp`.
+
+## Tested
+
+On an SCPH-50001:
+
+| | |
+|---|---|
+| Persona 3 FES from an ISO on a USB drive | The self-test, and mods |
+| Ratchet & Clank from its disc, mods on USB | The self-test, replaced files, and a plugin in main RAM |
+| Ratchet & Clank from its disc, mods on the internal hard disk (APA) | The same |
+
+In PCSX2 with emulated drives, which are more forgiving than real ones, so far: the launcher, writing files, the smaller USB
+driver, plugins that load after the game's drivers, and games installed on the hard disk. MX4SIO, iLink and FAT32 or exFAT hard
+disks have not been tried yet.
+
+If something doesn't work, a [bug report](https://github.com/Primogenitor33/ps2-irx-me/issues) with the console's model number and
+what the TV shows with `screen = log` or `screen = test` helps.
 
 ## Limits
 

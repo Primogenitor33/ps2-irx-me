@@ -1,39 +1,48 @@
 # Changelog
 
-## Unreleased
+## 1.0.0
 
-- **A launcher for real consoles.** `irxme console` packs `irxme.elf` with Neutrino and the drivers. It shows the supported
-  games, and the settings for where each game and its mods are. See [The launcher](docs/HARDWARE.md#the-launcher).
-- **Plugins can write files on a real console.** They go into one container, `overlay.vfs`, that is laid over the mods
-  folder. The launcher makes it, `irxme vfs` opens it on a PC. No other file on the drive changes. See
-  [Writing files](docs/HARDWARE.md#writing-files).
-- **More IOP memory for mods in games that have little.** A game can list smaller drivers for a console. The first is a USB
-  driver that leaves 31 KB more in Ratchet & Clank. See [IOP memory](docs/HARDWARE.md#iop-memory).
-- HostFS for Ratchet & Clank leaves other mods 13 KB more IOP memory, and can replace 255 files instead of 128.
-- Mods for Ratchet & Clank may use 40 KB more IOP memory. The game needs less than was kept free for it.
-- **Mods that don't fit before the game's drivers can load after them**, in games that have room again then. In Ratchet &
-  Clank that is another 50 KB.
-- Fixed: Ratchet & Clank from the hard disk with mods on USB stopped at a black screen.
-- The mod log shows problems first, and has room for more than 16 mods.
+The first full release. Plugins built for 0.9.x and 0.10.0 keep working.
+
+Two downloads: `pcsx2` for the emulator and `console` for a real PS2. Both have all supported games.
+
+**Real consoles**
+
+- **Playing on a real PS2 is no longer experimental.** Through Neutrino, with the game from disc, USB or the hard disk.
+- **A launcher.** The console package has `irxme.elf`, Neutrino with our drivers and the HostFS plugin where no mod
+  manager brings it. It shows the supported games, and the settings for where each game and its mods are. See
+  [The launcher](docs/HARDWARE.md#the-launcher).
+- **Plugins can write files.** They go into one container, `overlay.vfs`, that is laid over the mods folder. The launcher makes
+  it, `irxme vfs` opens it on a PC. No other file on the drive changes. See [Writing files](docs/HARDWARE.md#writing-files).
 - **Mods from the PS2's internal hard disk** in its own format: APA partitions with PFS. The game can be installed
   there too. See [Real console](docs/HARDWARE.md#the-ps2s-own-hard-disk-apa).
-- **Plugins can live in main RAM and take no IOP memory.** Put everything in `ee/`, include `irxme_ram.hpp`, get a
-  `.ram` file. `plugins/ram_template` is a starting point.
-- The example mod `bolts` for Ratchet & Clank is no longer part of this repository. Mods live on their own.
-- Plugins in main RAM can load and save files, with `File`.
-- `find()` sees the game's own code where other plugins have hooks, so several mods can look for the same function.
+- A log on the TV shows which mods were loaded, problems first.
+- Fixed: playing from the original disc with Neutrino wrote to address 0, which a real console may
+  not survive. The launcher takes care of it. Without it, use `-cfg=irxme-<game>-disc`.
+
+**Games**
+
 - **Second game: Ratchet & Clank** (US), with file replacement by disc position.
 - Games that load their modules from memory instead of by path.
 - Games that replace their own code: `on_code_change()` and `find()`.
-- Plugin memory below `00100000`, which needs no patch to the game: 363 KB.
-- **No limit on hooks any more**, nor on per-frame callbacks and memory blocks. The tables grow as needed.
-- A plugin that would take the IOP memory the game needs is refused, with a message, instead of freezing the game.
-- The log says when hooked calls ran without the mods' code, and how much memory is left.
-- 76 KB more memory for plugins in every game.
 - `irxme disc entries`, `entry`, `unwad` and `wad` for Ratchet & Clank's disc.
-- **Fixed: playing from the original disc with Neutrino wrote to address 0**, which a real console may
-  not survive. Use `-cfg=irxme-<game>-disc` there.
-- New function `on_loaded()`.
+
+**Plugins**
+
+- **Plugins can live in main RAM and take no IOP memory.** Put everything in `ee/`, include `irxme_ram.hpp`, get a
+  `.ram` file. `plugins/ram_template` is a starting point. They can load and save files, with `File`.
+- **No limit on hooks any more**, nor on per-frame callbacks and memory blocks. The tables grow as needed.
+- `find()` sees the game's own code where other plugins have hooks, so several mods can look for the same function.
+- New functions `on_loaded()`, `spare_iop_memory()` and `on_message()`.
+- The log says when hooked calls ran without the mods' code, and how much memory is left.
+
+**Memory**
+
+- A plugin that would take the IOP memory the game needs is refused, with a message, instead of freezing the game.
+- Mods that don't fit before the game's drivers can load after them, in games that have room again then.
+- A game can list smaller drivers for a console. The first is a USB driver that leaves 31 KB more in Ratchet & Clank. See
+  [IOP memory](docs/HARDWARE.md#iop-memory).
+- 76 KB more main RAM for plugins in every game, and plugin memory below `00100000`, which needs no patch to the game.
 
 ## 0.10.0
 

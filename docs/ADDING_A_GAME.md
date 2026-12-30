@@ -99,7 +99,7 @@ needed CRI's own `HOST` device switched on.
 
 | | |
 |---|---|
-| `README.md` | What players need to know. Goes into the download as `GAME.md` |
+| `README.md` | What players need to know. Goes into the download for PCSX2 as `games/<id>.md` |
 | `<id>.hpp` | Known addresses, for `#include <<id>/<id>.hpp>` |
 | `plugins/*` | Plugins for this game only |
 | `plugins.txt` | Default list. `plugins/plugins.txt` is used without it |

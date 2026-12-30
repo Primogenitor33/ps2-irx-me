@@ -6,7 +6,7 @@ need a description of their own.
 | | |
 |---|---|
 | Folder next to the game | `irxme\p3fes` |
-| Memory for plugins | 961 KB, `009BC800`-`00AACC80` |
+| Memory for plugins | 959 KB, `009BD000`-`00AACC80` |
 | Addresses | [`p3fes.hpp`](p3fes.hpp) |
 | Plugins | [`hostfs`](plugins/hostfs) replaces files, [`filelog`](plugins/filelog) logs what the game opens |
 
@@ -35,7 +35,7 @@ that point are then not replaced. It is a fallback; never enable both.
 
 ## Tested
 
-PCSX2 2.6.3: boot, opening movie, file and module replacement, exploring and fighting in
-Tartarus. Not tested: saving, long sessions, other PCSX2 versions.
+PCSX2 2.6.3: boot, opening movie, file and module replacement, exploring and fighting in Tartarus, saving and loading,
+several days between April and March, and The Answer. Not tested: long sessions, other PCSX2 versions.
 
 On an SCPH-50001 through Neutrino, from an ISO on a USB drive: the self-test passed, and mods worked.

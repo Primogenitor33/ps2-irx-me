@@ -7,6 +7,8 @@ EE         agent       memory access, calls, hooks, on behalf of the IOP
 IOP        plugins     your code
 ```
 
+On a real console there is no pnach and no `host:`. [How that works](HARDWARE.md#how-it-works).
+
 ## Per game, and not
 
 `games/<id>/game.hpp` holds everything the shared code needs to know about a game, as a `constexpr`

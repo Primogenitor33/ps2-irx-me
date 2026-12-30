@@ -27,6 +27,16 @@ jobs:
         run: g++ -std=c++23 -O2 -Iinclude -Igames -o irxme tools/*.cpp games/games.cpp
       - name: Build, test and package
         run: ./irxme release
+      - name: Package for real consoles
+        env:
+          NEUTRINO: v1.9.0-beta6
+          NEUTRINO_SHA256: 9f2e6a711c238bb1e481029225f86ac29d0e5d5d2c4df4430872c80e8f9847bd
+        run: |
+          curl -fsSL -o neutrino.7z "https://github.com/rickgaiser/neutrino/releases/download/$NEUTRINO/neutrino_$NEUTRINO.7z"
+          echo "$NEUTRINO_SHA256  neutrino.7z" | sha256sum -c
+          7z x -o../neutrino neutrino.7z
+          curl -fsSL -o ../neutrino/LICENSE "https://raw.githubusercontent.com/rickgaiser/neutrino/$NEUTRINO/LICENSE"
+          ./irxme console --neutrino ../neutrino
       - uses: actions/upload-artifact@v4
         with:
           name: ps2-irx-me
@@ -36,5 +46,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test "$GITHUB_REF_NAME" = "v$(cat VERSION)" || { echo "tag does not match VERSION"; exit 1; }
-          gh release create "$GITHUB_REF_NAME" release/* --draft --title "PS2-IRX-ME $GITHUB_REF_NAME" --notes-file CHANGELOG.md
+          version=$(cat VERSION)
+          test "$GITHUB_REF_NAME" = "v$version" || { echo "tag does not match VERSION"; exit 1; }
+          awk -v start="## $version" '/^## /{on = ($0 == start); next} on' CHANGELOG.md | sed "s#](docs/#](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/#g" > notes.md
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --title "PS2-IRX-ME $version" --notes-file notes.md
+            gh release upload "$GITHUB_REF_NAME" release/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" release/* --title "PS2-IRX-ME $version" --notes-file notes.md
+          fi

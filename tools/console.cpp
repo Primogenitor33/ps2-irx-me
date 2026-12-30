@@ -79,6 +79,9 @@ void make_console(const fs::path &neutrino, const std::optional<std::string> &mo
 	fs::create_directories(n / "licences");
 	fs::copy(root() / "LICENSE", n / "licences/PS2-IRX-ME.txt");
 	fs::copy(neutrino / "LICENSE", n / "licences/Neutrino.txt");
+	save(n / "licences/Changes to Neutrino.txt", std::string_view("Neutrino: https://github.com/rickgaiser/neutrino\r\n\r\nIts own files are unchanged. PS2-IRX-ME adds:\r\n"
+		"- config/bsd-usb-small.toml and modules/usbd_small.irx: copies that use less memory (tools/savings.cpp)\r\n"
+		"- config/irxme-*.toml, modules/irxme*.irx: PS2-IRX-ME itself, https://github.com/Primogenitor33/ps2-irx-me\r\n"));
 	fs::create_directories(root() / "release");
 	fs::path zip = root() / "release" / std::format("ps2-irx-me-{}-console.zip", version);
 	fs::remove(zip);

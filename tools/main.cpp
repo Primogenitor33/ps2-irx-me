@@ -61,18 +61,19 @@ static std::string version_text()
 	std::string version = load_text(root() / "VERSION");
 	return version.erase(version.find_last_not_of(" \r\n") + 1);
 }
+// The download for PCSX2, with every game. The one for real consoles is made by make_console().
 static void release()
 {
 	std::string version = version_text();
-	fs::path out = root() / "release";
+	fs::path out = root() / "release", w = temporary_folder();
 	fs::remove_all(out);
 	fs::create_directories(out);
+	fs::create_directories(w / "games");
 	for (auto &e : all_games) {
 		if (!e.real()) continue;
-		fs::path w = temporary_folder(), dist = folders(e).dist;
+		fs::path dist = folders(e).dist;
 		std::string id = e.game.id;
 		fs::copy(dist / "patches", w / "patches", fs::copy_options::recursive);
-		if (fs::exists(dist / "neutrino")) { fs::copy(dist / "neutrino", w / "neutrino", fs::copy_options::recursive); fs::copy(root() / "docs/HARDWARE.md", w); }
 		fs::path h = w / "next_to_game/irxme" / id;
 		fs::create_directories(h);
 		fs::copy(dist / "next_to_game/irxme" / id / "irxme.irx", h);
@@ -80,14 +81,14 @@ static void release()
 		bool files = e.game.load_module_hook || fs::exists(root() / "games" / id / "plugins/hostfs");
 		if (files) fs::copy(dist / "next_to_game/irxme" / id / "hostfs.irx", h);
 		save(h / "plugins.txt", std::string("# One plugin per line: file [args]\r\n") + (files ? "hostfs.irx\r\n" : ""));
-		for (auto f : { "docs/INSTALL.md", "CHANGELOG.md", "LICENSE" }) fs::copy(root() / f, w);
-		if (fs::path r = root() / "games" / id / "README.md"; fs::exists(r)) fs::copy(r, w / "GAME.md");
-		fs::path zip = out / std::format("ps2-irx-me-{}-{}.zip", version, id);
-		fs::current_path(w);
-		run({ "zip", "-qr", zip.string(), "." });
-		fs::current_path(root());
-		say("{}", zip.string());
+		if (fs::path r = root() / "games" / id / "README.md"; fs::exists(r)) fs::copy(r, w / "games" / (id + ".md"));
 	}
+	for (auto f : { "docs/INSTALL.md", "CHANGELOG.md", "LICENSE" }) fs::copy(root() / f, w);
+	fs::path zip = out / std::format("ps2-irx-me-{}-pcsx2.zip", version);
+	fs::current_path(w);
+	run({ "zip", "-qr", zip.string(), "." });
+	fs::current_path(root());
+	say("{}", zip.string());
 }
 
 static int command(const std::vector<std::string> &a)
@@ -138,7 +139,7 @@ static int command(const std::vector<std::string> &a)
 		    "irxme vfs ...                            the file a real console writes into\n"
 		    "irxme stand-in GAME                      test programs for PCSX2\n"
 		    "irxme console --neutrino FOLDER [--mods FOLDER] [--test]  the package for a real console\n"
-		    "irxme release                            test everything, then write release/*.zip\n"
+		    "irxme release                            test everything, then write the download for PCSX2 into release/\n"
 		    "irxme clean");
 		return what.empty() ? 0 : 2;
 	}
