@@ -3,8 +3,8 @@
 PS2-IRX-ME hardware test, Persona 3 FES (US, SLUS-21621)
 ========================================================
 
-The self-test has passed on one console so far, an SCPH-50001. Take your memory
-cards out for the first tests, or back them up.
+The self-test and mods have worked on one console so far, an SCPH-50001, with the
+ISO on a USB drive. Take your memory cards out for the first tests, or back them up.
 
 
 YOU NEED

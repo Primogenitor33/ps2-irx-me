@@ -1,8 +1,11 @@
 # Real console (experimental)
 
-**Works on a real console:** an SCPH-50001 played Ratchet & Clank from its disc with replaced files and a main RAM
-plugin from a USB drive, and passed the self-test for both games. Mods for Persona 3 FES, games from an ISO and
-hard disks have only been checked in PCSX2 with emulated drives, which are more forgiving. Back up your memory cards
+**Works on a real console**, an SCPH-50001 with a USB drive:
+
+- Persona 3 FES from an ISO on the USB drive: the self-test passed, and mods worked.
+- Ratchet & Clank from its disc: the self-test passed, and replaced files and a plugin in main RAM worked.
+
+Hard disks have only been checked in PCSX2 with emulated drives, which are more forgiving. Back up your memory cards
 before you try it.
 
 A console can't read pnach files and has no `host:`. [Neutrino](https://github.com/rickgaiser/neutrino)

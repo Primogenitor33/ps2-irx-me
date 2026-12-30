@@ -36,4 +36,6 @@ that point are then not replaced. It is a fallback; never enable both.
 ## Tested
 
 PCSX2 2.6.3: boot, opening movie, file and module replacement, exploring and fighting in
-Tartarus. Not tested: saving, long sessions, other PCSX2 versions, real hardware.
+Tartarus. Not tested: saving, long sessions, other PCSX2 versions.
+
+On an SCPH-50001 through Neutrino, from an ISO on a USB drive: the self-test passed, and mods worked.
