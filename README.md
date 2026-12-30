@@ -59,10 +59,9 @@ Not tested: other PCSX2 versions, a real console.
   supplied the loading method and most of the known Persona 3 FES addresses.
 - **[ps2dev](https://github.com/ps2dev)** for the toolchain and PS2SDK.
 
-## Licensing
+## License
 
-**To be decided before release.** See the checklist in
-[docs/TESTING.md](docs/TESTING.md#before-the-first-public-release).
+[MIT](LICENSE).
 
 This repository contains no game data. You need your own copy of the game. Not
 affiliated with Sony or any game publisher.

@@ -49,9 +49,3 @@ all enabled. This combination exposed bugs that no single plugin did.
    release with the files.
 
 Never commit or attach game files, BIOS files, or archives edited from the disc.
-
-## Before the first public release
-
-- [ ] Choose a licence for the repository, add `LICENSE`, update the README.
-- [ ] `hostfs.irx` reimplements TGE's HostFS pnach. Ask, or at least tell, the author.
-- [ ] Push once and check that the workflow passes.

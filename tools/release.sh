@@ -12,7 +12,7 @@ for G in $(cd games && ls -d [!_]*/); do
 	cp dist/$G/next_to_game/irxme/$G/{irxme.irx,hostfs.irx} "$H/"
 	printf '# One plugin per line: file.irx [args]\r\nhostfs.irx\r\n' > "$H/plugins.txt"
 	if [ -d dist/$G/neutrino ]; then cp -r dist/$G/neutrino "$A/"; cp docs/HARDWARE.md "$A/"; fi
-	cp docs/INSTALL.md CHANGELOG.md "$A/"
+	cp docs/INSTALL.md CHANGELOG.md LICENSE "$A/"
 	[ -f games/$G/README.md ] && cp games/$G/README.md "$A/GAME.md"
 	(cd "$A" && zip -qr "$R/ps2-irx-me-$V-$G.zip" .)
 done
