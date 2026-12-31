@@ -633,7 +633,7 @@ void Machine::interrupt(Thread *stopped)
 		t.r[4] = 2;
 		t.r[31] = 0x1fffff0;
 		u32 saved = ee.status;
-		ee.status &= ~0x10018u;
+		ee.status = (ee.status & ~0x18u) | 0x10;        // handlers run in user mode too, so the kernel's memory is out of reach. PCSX2 doesn't check that
 		for (int k = 0; t.pc != 0x1fffff0; k++) { if (k > 500) fail("the interrupt handler doesn't return"); ee.step(t); }
 		ee.status = saved;
 	}

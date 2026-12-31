@@ -621,7 +621,8 @@ static bool may_switch()
 {
 	struct { int status; u32 function, stack, size, more[12]; } t;
 	if (!saved_sp) return true;
-	const u32 sp = *(volatile u32 *)saved_sp;
+	const u32 st = kmode_on(), sp = *(volatile u32 *)saved_sp;   /* interrupt handlers run in user mode: a console crashes without this */
+	kmode_off(st);
 	if (sp - 0x80000000 < 0x80000) return true;                  /* the kernel itself */
 	const int id = kernel(iGetThreadId);
 	if (id <= 0 || kernel(iReferThreadStatus, id, ptr(&t)) < 0 || sp - t.stack <= t.size) return true;
