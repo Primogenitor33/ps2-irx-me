@@ -73,11 +73,15 @@ static bool memory()
 static int seen;
 static void before(Context &c) { seen = c.r[A0]; c.r[A0] = 100; }
 static void after(Context &c) { c.r[V0] = c.r[V0] + 5; }
-static bool hooks()
+static const char *hooks()                                // what went wrong, or null
 {
-	int id = hook(ee::plain, before, after);
-	bool ok = id >= 0 && call(ee::call_plain, 7) == 310 && seen == 7;
-	return id >= 0 && unhook(id) == 0 && ok && call(ee::call_plain, 7) == 26;
+	static char text[40];
+	const int id = hook(ee::plain, before, after);
+	if (id < 0) { sprintf(text, "HOOK A FUNCTION: ERROR %x", id); return text; }
+	const int hooked = call(ee::call_plain, 7), removed = unhook(id), plain = call(ee::call_plain, 7);
+	if (hooked == 310 && seen == 7 && !removed && plain == 26) return nullptr;
+	sprintf(text, "HOOK A FUNCTION: %d %d %x %d", hooked, seen, removed, plain);      // should be 310 7 0 26
+	return text;
 }
 static bool native() { return hook_native(ee::redirected, ee::replacement, ee::original_native_slot) >= 0 && call(ee::call_redirected, 4) == 1009; }
 
@@ -312,7 +316,8 @@ static void run()
 	result(true, "LOADER, CORE AND SCREEN");
 	result(memory(), "READ AND WRITE GAME MEMORY");
 	result(call(ee::plain, 5, 1.5f) == 18, "CALL A FUNCTION");
-	result(hooks(), "HOOK A FUNCTION");
+	const char *wrong = hooks();
+	result(!wrong, wrong ? wrong : "HOOK A FUNCTION");
 	result(native(), "REDIRECT A FUNCTION");
 	line++;
 	bool drive = small_file("host:test/small.txt");

@@ -3,7 +3,7 @@
 //     irxme.elf   irxme.cfg          this program, and what was chosen in its menu
 //     neutrino/                      Neutrino with our drivers
 //     mods/p3fes/   mods/rac1/       the mods of each game
-//     p3fes.iso     rac1.iso         the games, unless they come from disc or are installed
+//     any name.iso                   the games, unless they come from disc or are installed. Found by their program's name
 //
 // This is also how a mod manager (Aemulus) lays out its files. All of it can be on a USB drive
 // or the PS2's hard disk, at the top or in a folder. Games and mods can be on another drive,
@@ -144,17 +144,42 @@ alignas(64) static u8 fatfs[] = {
 alignas(64) static u8 usbmass[] = {
 #embed "usbmass_bd.irx"
 };
+alignas(64) static u8 ata_exfat[] = {
+#embed "ata_bd.irx"
+};
+alignas(64) static u8 sio2man[] = {
+#embed "sio2man.irx"
+};
+alignas(64) static u8 mx4sio[] = {
+#embed "mx4sio_bd.irx"
+};
+alignas(64) static u8 ilinkman[] = {
+#embed "iLinkman.irx"
+};
+alignas(64) static u8 ilink[] = {
+#embed "IEEE1394_bd.irx"
+};
 struct Module { u8 *at; int size; };
-static void load_all(std::initializer_list<Module> modules, const char *what)
+static bool try_all(std::initializer_list<Module> modules)
 {
 	for (auto &m : modules) {
 		int result = 0;
-		if (SifExecModuleBuffer(m.at, m.size, 0, nullptr, &result) < 0 || result == 1) stop("These drivers don't start:", what);
+		if (SifExecModuleBuffer(m.at, m.size, 0, nullptr, &result) < 0 || result == 1) return false;
 	}
+	return true;
 }
+static void load_all(std::initializer_list<Module> modules, const char *what) { if (!try_all(modules)) stop("These drivers don't start:", what); }
 #define IRX(name) Module{ name, sizeof(name) }
 static bool disk_drivers;                                 // for the hard disk are loaded
 static char partition[64];                                // where we are on it
+static void open_partition()
+{
+	clean_start();
+	load_all({ IRX(iomanx), IRX(filexio), IRX(dev9), IRX(atad), IRX(hdd), IRX(pfs) }, partition);
+	fileXioInit();
+	disk_drivers = true;
+	if (fileXioMount("pfs0:", partition, FIO_MT_RDONLY) < 0) stop("Can't open this partition of the hard disk:", partition);
+}
 static void open_hard_disk()
 {
 	static char path[256];
@@ -171,11 +196,7 @@ static void open_hard_disk()
 
 	init_scr();
 	scr_printf("\n\n   PS2-IRX-ME\n\n   Opening %s\n", partition);
-	clean_start();
-	load_all({ IRX(iomanx), IRX(filexio), IRX(dev9), IRX(atad), IRX(hdd), IRX(pfs) }, partition);
-	fileXioInit();
-	disk_drivers = true;
-	if (fileXioMount("pfs0:", partition, FIO_MT_RDONLY) < 0) stop("Can't open this partition of the hard disk:", partition);
+	open_partition();
 	strcpy(self, path);
 }
 /* The same for a USB drive. What the file manager used to read it is gone after clean_start(). */
@@ -253,6 +274,96 @@ static const char *installed(const char *program)
 	}) ? found : nullptr;
 }
 
+/* Calls f with "mass0:" and so on until it returns true. A drive takes a moment to be there. */
+template <class F> static bool each_mass_drive(F f)
+{
+	static char at[] = "mass0:";
+	for (int tries = 0; tries < 8 * 60; tries++) {
+		next_picture();
+		if (tries % 15) continue;
+		at[4] = '0' + tries / 15 % 4;
+		if (f(at)) return true;
+	}
+	return false;
+}
+template <class F> static bool each_usb_drive(F f)
+{
+	static char at[16];
+	if (on_usb()) { at[0] = 0; strncat(at, self, strcspn(self, ":") + 1); return f(at); }
+	if (!usb_open) {
+		common_drivers();
+		load_all({ IRX(usbd), IRX(bdm), IRX(fatfs), IRX(usbmass) }, "USB");
+		usb_open = true;
+	}
+	return each_mass_drive(f);
+}
+/* Is this the image of a disc with this program, such as SLUS_216.21, in its main folder? */
+static bool has_program(const char *path, const char *program)
+{
+	static u8 part[2048] __attribute__((aligned(64)));
+	int fd = open(path, O_RDONLY);
+	if (fd < 0) return false;
+	auto read_at = [&](u32 at) { return at < 0x100000 && lseek(fd, at * 2048, SEEK_SET) == static_cast<int>(at * 2048) && read(fd, part, 2048) == 2048; };
+	bool found = false;
+	if (read_at(16) && !memcmp(part + 1, "CD001", 5)) {
+		u32 at, size;
+		memcpy(&at, part + 158, 4); memcpy(&size, part + 166, 4);
+		const int l = strlen(program);
+		for (u32 n = 0; !found && n * 2048 < size && n < 16 && read_at(at + n); n++)
+			for (int i = 0; !found && i + l < 2048; i++) found = !memcmp(part + i, program, l) && part[i + l] == ';';
+	}
+	close(fd);
+	return found;
+}
+/* The path of a game's image, whatever its name: next to us, at the top, or in the folders that OPL uses. */
+static const char *image_on(const char *drive, bool ours, const char *program)
+{
+	static char folders[4][300] = { "", "/", "/DVD/", "/CD/" }, path[600];
+	const char *here = strchr(self, ':'), *end = strrchr(self, '/');
+	folders[0][0] = 0;
+	if (ours && here && end > here) strncat(folders[0], here + 1, end - here);
+	for (auto &in : folders) {
+		if (!in[0] || (&in != folders && !strcmp(in, folders[0]))) continue;
+		strcpy(path, drive); strcat(path, in);
+		const size_t n = strlen(path);
+		DIR *d = opendir(path);
+		if (!d) continue;
+		bool found = false;
+		while (dirent *e = found ? nullptr : readdir(d)) {
+			const char *dot = strrchr(e->d_name, '.');
+			if (!dot || strcasecmp(dot, ".iso") || n + strlen(e->d_name) >= sizeof(path)) continue;
+			strcpy(path + n, e->d_name);
+			found = has_program(path, program);
+		}
+		closedir(d);
+		if (found) return path + strlen(drive);
+	}
+	return nullptr;
+}
+static const char *image_of(const char *program, const char *drive)
+{
+	const char *found = nullptr;
+	if (!strcasecmp(drive, "usb")) {
+		each_usb_drive([&](const char *at) { return (found = image_on(at, on_usb(), program)) != nullptr; });
+		return found;
+	}
+	// The other drives have the same names as USB, and some share hardware with what we use. So they are alone while we look.
+	const bool card = !strncmp(self, "mc", 2), disk = !strncmp(self, "pfs0:", 5);
+	if (!card && !disk && !on_usb()) return nullptr;
+	stop_controllers();
+	clean_start();
+	bool there = try_all({ IRX(iomanx), IRX(filexio) });
+	if (!strcasecmp(drive, "ata")) there = there && try_all({ IRX(dev9), IRX(bdm), IRX(fatfs), IRX(ata_exfat) });
+	else if (!strcasecmp(drive, "mx4sio")) there = there && try_all({ IRX(sio2man), IRX(bdm), IRX(fatfs), IRX(mx4sio) });
+	else if (!strcasecmp(drive, "ilink")) there = there && try_all({ IRX(ilinkman), IRX(bdm), IRX(fatfs), IRX(ilink) });
+	else there = false;
+	if (there) each_mass_drive([&](const char *at) { return (found = image_on(at, false, program)) != nullptr; });
+	usb_open = disk_drivers = false;
+	if (disk) open_partition();
+	else own_drivers();
+	return found;
+}
+
 /* ---- overlay.vfs, where mods save something (irxme/vfs.hpp) ------------------ */
 struct Container {
 	int fd;
@@ -305,7 +416,7 @@ static Overlay create_overlay(const char *drive, const char *root)
 	return good && look_for_overlay(drive, root) == THERE ? CREATED : FAILED;
 }
 /* Makes sure that the folder of the mods has one. The file is made while nothing else runs, afterwards only its contents change. */
-static void prepare_overlay(const char *drive, const char *root)
+static bool prepare_overlay(const char *drive, const char *root)
 {
 	Overlay result = NO_FOLDER;
 	auto look = [&](const char *at) {
@@ -313,22 +424,8 @@ static void prepare_overlay(const char *drive, const char *root)
 		if (result == MISSING) result = create_overlay(at, root);
 		return result != NO_FOLDER;
 	};
-	if (!strcasecmp(drive, "usb")) {
-		static char at[16];
-		if (on_usb()) { strncat(at, self, strcspn(self, ":") + 1); look(at); }
-		else {
-			common_drivers();
-			load_all({ IRX(usbd), IRX(bdm), IRX(fatfs), IRX(usbmass) }, "USB");
-			usb_open = true;
-			strcpy(at, "mass0:");
-			for (int tries = 0; tries < 8 * 60; tries++) {     // the drive takes a moment
-				next_picture();
-				if (tries % 15) continue;
-				at[4] = '0' + tries / 15 % 4;
-				if (look(at)) break;
-			}
-		}
-	} else if (!strcasecmp(drive, "hdd")) {
+	if (!strcasecmp(drive, "usb")) each_usb_drive(look);
+	else if (!strcasecmp(drive, "hdd")) {
 		const bool ours = !strncmp(self, "pfs0:", 5);
 		if (ours) fileXioUmount("pfs0:");
 		each_partition([&](const Apa &apa) {                  // the first one with this folder, like irxmefs
@@ -346,9 +443,11 @@ static void prepare_overlay(const char *drive, const char *root)
 		});
 		if (ours && fileXioMount("pfs0:", partition, FIO_MT_RDONLY) < 0) stop("Can't open this partition of the hard disk:", partition);
 	}
-	if (result != FAILED) return;
+	if (result == NO_FOLDER) return strcasecmp(drive, "usb") && strcasecmp(drive, "hdd");      // other drives aren't searched here
+	if (result != FAILED) return true;
 	scr_printf("\n\n   That didn't work. Is the drive full? Mods can't save anything now.\n");
 	for (int i = 0; i < 4 * 60; i++) next_picture();
+	return true;
 }
 
 /* Neutrino's only segment lies near the end of memory, so it can be put in place from here. PS2SDK's LoadELFFromFile() has the I/O processor read
@@ -631,6 +730,13 @@ int main(int argc, char **argv)
 	Game &g = *chosen;
 	auto other_drive = [](const char *from) { return strncasecmp(from, "disc", 4) && strncasecmp(from, "none", 4) && !(on_usb() && (!strncasecmp(from, "usb", 3) || !strncasecmp(from, "mass", 4))); };
 	if (other_drive(g.game) || other_drive(g.mods)) own_drivers();      // the file manager's would be in the way of ours
+	const char *image = nullptr;
+	if (strcasecmp(g.game, "disc") && strcasecmp(g.game, "hdd") && !strchr(g.game, ':')) {
+		init_scr();
+		scr_printf("\n\n   PS2-IRX-ME\n\n   Looking for %s (%s) on this drive: %s\n", g.title, g.program, g.game);
+		image = image_of(g.program, g.game);
+		if (!image && !strcasecmp(g.game, "usb")) stop("There is no .iso of this game on the USB drive:", g.title);
+	}
 	strcpy(folder, self);
 	char *name = strrchr(folder, '/');
 	strcpy(name ? name + 1 : strchr(folder, ':') ? strchr(folder, ':') + 1 : folder, "neutrino/");
@@ -652,6 +758,7 @@ int main(int argc, char **argv)
 	if (!disc) {
 		const bool named = strchr(g.game, ':');
 		where = split(g.game, g.id, ".iso");
+		if (image) where = image;                              // if not, Neutrino may still know that drive better than we do
 		game_drive = !strcasecmp(g.game, "hdd") ? "ata" : g.game;
 		const char *e = strrchr(where, '.');
 		if (!strcasecmp(g.game, "hdd") && !(named && e && !strcasecmp(e, ".iso"))) {
@@ -683,7 +790,7 @@ int main(int argc, char **argv)
 		const char *mods_drive = !strcasecmp(g.mods, "hdd") ? "ata" : g.mods;
 		const bool test = !strcasecmp(g.screen, "test"), log = !strcasecmp(g.screen, "log"), other = !disc && strcasecmp(game_drive, mods_drive);
 		if (test) strcpy(strrchr(const_cast<char *>(root), '/') + 1, "irxme-test");
-		prepare_overlay(g.mods, root);
+		if (!prepare_overlay(g.mods, root)) stop("There are no mods for this game. This folder is missing on the drive:", root);
 		if (!file_has(folder, "config/irxme-", g.id, ".toml")) stop("The files for this game are missing in the folder neutrino:", g.title);
 		strcpy(toml, "name = \"PS2-IRX-ME\"\ndepends = [\"irxme-"); strcat(toml, g.id); strcat(toml, disc ? "-disc\"" : "\"");
 		if (other) {                                           // on another drive than the game

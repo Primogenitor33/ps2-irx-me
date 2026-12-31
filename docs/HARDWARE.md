@@ -25,8 +25,12 @@ is the guide for players.
 
 `irxme.elf` shows the supported games. For each, its settings say where the game is (disc, USB, installed on the hard disk,
 ISO on an exFAT hard disk, MX4SIO, iLink) and where the mods are. Game and mods can be on two drives if the mods are on USB or
-the hard disk. The names are fixed: `p3fes.iso` and `mods/p3fes`, next to the launcher or at the top of another drive. An
-installed game is found by the name of its program, such as `SLUS_216.21`.
+the hard disk.
+
+An ISO can have any name. The launcher looks into the files on the chosen drive for the one that has the game's program, such
+as `SLUS_216.21`: next to itself, at the top of the drive, and in OPL's folders `DVD` and `CD`. An installed game is found the
+same way. If looking doesn't work on some drive, `p3fes.iso` at its top is tried, and a path in `irxme.cfg` is taken as it is.
+Mods are always in `mods/p3fes`, next to the launcher or at the top of another drive.
 
 It writes the settings into `irxme.cfg`. That file also takes what the menu doesn't offer:
 
@@ -157,9 +161,9 @@ On an SCPH-50001:
 | Ratchet & Clank from its disc, mods on USB | The self-test, replaced files, and a plugin in main RAM |
 | Ratchet & Clank from its disc, mods on the internal hard disk (APA) | The same |
 
-In PCSX2 with emulated drives, which are more forgiving than real ones, so far: the launcher, writing files, the smaller USB
-driver, plugins that load after the game's drivers, and games installed on the hard disk. MX4SIO, iLink and FAT32 or exFAT hard
-disks have not been tried yet.
+In PCSX2 with emulated drives, which are more forgiving than real ones, so far: the launcher, finding an ISO by its program (on
+USB with FAT32 or exFAT, and on a FAT32 hard disk), writing files, the smaller USB driver, plugins that load after the game's
+drivers, and games installed on the hard disk. MX4SIO, iLink and FAT32 or exFAT hard disks have not been tried on a console yet.
 
 If something doesn't work, a [bug report](https://github.com/Primogenitor33/ps2-irx-me/issues) with the console's model number and
 what the TV shows with `screen = log` or `screen = test` helps.

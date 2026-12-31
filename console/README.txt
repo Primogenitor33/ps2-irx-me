@@ -19,13 +19,11 @@ SET IT UP
 
    Hard disk: into a normal partition such as +OPL.
 
-3. A game as an ISO file goes next to irxme.elf, with this name:
+3. A game as an ISO file can have any name. It goes next to irxme.elf, to the top of
+   its drive, or into the folder DVD or CD there. A game that is installed on the
+   hard disk is found by itself, too.
 
-       p3fes.iso    rac1.iso
-
-   On another drive than irxme.elf, the ISO goes to the top of that drive, and mods
-   into the folder mods there. A game that is installed on the hard disk is found by
-   itself, whatever its title is.
+   If mods are on another drive than irxme.elf, they go into the folder mods at its top.
 
 4. Ratchet & Clank: Aemulus doesn't support it, so put its mods into mods/rac1
    yourself. Changed game files go there with the folders they have in the game.

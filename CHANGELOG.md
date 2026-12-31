@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Console: an ISO can have any name, on every drive. The launcher finds it by the game's program, such as `SLUS_216.21`, and also
+  looks into the folders `DVD` and `CD`. `p3fes.iso` and `rac1.iso` still work.
+- The launcher stops and names the folder if a game has no mods folder. Before, only `cannot open host:...` showed up later.
+- The console self-test shows the values it got when the hook check fails.
+
 ## 1.0.0
 
 The first full release. Plugins built for 0.9.x and 0.10.0 keep working.
