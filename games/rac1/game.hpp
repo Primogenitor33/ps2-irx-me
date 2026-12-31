@@ -48,6 +48,7 @@ inline constexpr irxme::Game game{
 		.hook_code    = 0x0C04B676,
 		.trigger_code = { 0x27BDFF70, 0xFFB60070 },
 		.savings      = irxme::SMALL_USB,
+		.accent       = 0xFFA32B,
 	},
 };
 static_assert(!irxme::problem(game));

@@ -23,14 +23,17 @@ use `irxme console --neutrino FOLDER`. The
 output of a mod manager with the folders `mods` and `neutrino` is copied over it. [`console/README.txt`](../console/README.txt)
 is the guide for players.
 
-`irxme.elf` shows the supported games. For each, its settings say where the game is (disc, USB, installed on the hard disk,
-ISO on an exFAT hard disk, MX4SIO, iLink) and where the mods are. Game and mods can be on two drives if the mods are on USB or
-the hard disk.
+`irxme.elf` shows the supported games. For each, its settings say where the game is (disc, USB, "HDD" for
+a game installed on the hard disk, "HDD (exFAT)" for an ISO on an exFAT or FAT32 hard disk, MX4SIO, iLink) and where the mods are.
+Game and mods can be on two drives if the mods are on USB or the hard disk.
 
 An ISO can have any name. The launcher looks into the files on the chosen drive for the one that has the game's program, such
 as `SLUS_216.21`: next to itself, at the top of the drive, and in OPL's folders `DVD` and `CD`. An installed game is found the
 same way. If looking doesn't work on some drive, `p3fes.iso` at its top is tried, and a path in `irxme.cfg` is taken as it is.
 Mods are always in `mods/p3fes`, next to the launcher or at the top of another drive.
+
+"Opening", "Looking for", "Waiting for Disc" and "Starting" show what it is doing. If something is wrong, it stops and says what, for example
+"No Mods in /mods/p3fes", with what it found on that drive instead.
 
 It writes the settings into `irxme.cfg`. That file also takes what the menu doesn't offer:
 
@@ -188,7 +191,7 @@ Without `pfsfuse`, copy `p3fes` to a USB drive and let wLaunchELF on the PS2 pas
 
 **4. On the PS2**
 
-Choose "Hard disk" for the mods in the launcher. It finds the partition by the folder `p3fes` (or `rac1`), and makes `overlay.vfs` there. If it doesn't find it,
+Choose "HDD" for the mods in the launcher. It finds the partition by the folder `p3fes` (or `rac1`), and makes `overlay.vfs` there. If it doesn't find it,
 it shows what is in each partition instead.
 
 ## Writing files

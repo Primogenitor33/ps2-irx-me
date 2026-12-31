@@ -28,6 +28,7 @@ inline constexpr irxme::Game game{
 		.hook         = 0x00100208,             // "jal main", after the caches were flushed
 		.hook_code    = 0x0C064E60,
 		.trigger_code = { 0x27BDFF80, 0xFFB40050 },
+		.accent       = 0x35B6FF,
 	},
 };
 static_assert(!irxme::problem(game));

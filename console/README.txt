@@ -43,6 +43,6 @@ GOOD TO KNOW
 irxme.elf makes two files. irxme.cfg next to it has your settings. overlay.vfs in the
 folder of a game's mods is where mods save something. Updating doesn't touch them, but
 keep your own plugins.txt for Ratchet & Clank.
-If the game itself doesn't start, set its mods to "No mods" and try it alone.
+If the game itself doesn't start, set its mods to "None" and try it alone.
 Movies can stutter over USB. That is normal, also without mods.
 Back up your memory card before you play with mods.

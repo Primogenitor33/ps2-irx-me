@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- The launcher has a new look: black, with a colour for each game, larger text and a PS2 that watches what you do.
+- Its messages are shorter. "Hard disk, installed" is called "HDD" now, and "Hard disk, ISO on exFAT" is "HDD (exFAT)". Files with settings stay
+  as they are.
+- A game's colour is `neutrino.accent` in its description.
+
 ## 1.1.0
 
 Plugins built for 1.0.0 keep working, with one rare exception, see "Plugins". On a real PS2, replace the launcher and the

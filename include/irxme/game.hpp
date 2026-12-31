@@ -26,6 +26,7 @@ struct Neutrino {                       // optional, for a real console
 	unsigned int hook_code;             // that instruction
 	unsigned int trigger_code[2];       // first two instructions of Game::trigger
 	unsigned int savings;               // see Saving
+	unsigned int accent;                // 0xRRGGBB, its colour in the launcher, or 0. A light one: the text on it is black
 };
 
 // For a game that loads its IOP modules from memory and has no function that takes

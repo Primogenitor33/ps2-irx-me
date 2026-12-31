@@ -14,7 +14,7 @@ which checks every part of the SDK and the drive and shows the results on the TV
 | | |
 |---|---|
 | [`README.txt`](README.txt) | For the player |
-| `start/` | `irxme.elf`: the launcher. `start/files` hands Neutrino what was chosen as a file |
+| `start/` | `irxme.elf`: the launcher. `start/look.hpp` draws its screens, with the pictures in [`start/look`](start/look). `start/files` hands Neutrino what was chosen as a file |
 | `screen/` | The module that shows on the TV how loading the mods went, and the checks |
 
 `tools/console.cpp` packs it.

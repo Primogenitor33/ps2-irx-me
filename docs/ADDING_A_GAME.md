@@ -23,6 +23,7 @@ as Ghidra with an R5900 extension, and PCSX2 with its debugger.
 | `code_loader`, `code_start`, `code_end` | Only if the game replaces part of its own code, for each level for example: the function that puts it in place, and where it goes | Compare the memory at two moments |
 | `iop_needed` | IOP memory the game itself needs once plugins are loaded | Let a plugin log `QueryTotalFreeMemSize()` from an `on_loaded` callback on, and take the largest difference plus a little. Some drivers take whatever is free for a moment, which looks like need: then take memory away step by step until the game breaks |
 | `late_load`, `iop_needed_late` | Optional: a function that runs once, soon after the drivers are in place, and how much IOP memory has to stay free then, counted like `iop_needed` | See [IOP memory](HARDWARE.md#iop-memory) |
+| `neutrino.accent` | Optional: the game's colour in the launcher, as `0xRRGGBB`. A light one, the text on it is black | |
 | `neutrino.savings` | Optional, for a game that leaves mods little IOP memory on a console | See [IOP memory](HARDWARE.md#iop-memory) |
 | `late_trigger` | Optional second loader, for when the first doesn't work | Something later in the boot |
 | `memory_start`, `memory_end` | Memory that will be ours: at least 127 KB, 1 MB is comfortable | See below |

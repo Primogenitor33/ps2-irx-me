@@ -39,7 +39,7 @@ void make_console(const fs::path &neutrino, const std::optional<std::string> &mo
 		build = f.build;
 		copy_all(f.dist / "neutrino", n);
 		fs::copy(build_plugin(e, root() / "console/screen", f.build / "console"), n / "modules" / std::format("irxme-screen-{}.irx", g.id));
-		games += std::format("{}{{\"{}\",\"{}\",\"{}\",\"{}\"}}", games.empty() ? "" : ",", g.id, title(g), g.neutrino.elf, small_drives(g));
+		games += std::format("{}{{\"{}\",\"{}\",\"{}\",\"{}\",{}}}", games.empty() ? "" : ",", g.id, title(g), g.neutrino.elf, small_drives(g), g.neutrino.accent);
 
 		// Without --mods, only what a mod manager doesn't write, so that nothing of it gets replaced.
 		fs::path own = w / "mods" / g.id, plugins = own / "irxme" / g.id;
@@ -63,7 +63,7 @@ void make_console(const fs::path &neutrino, const std::optional<std::string> &mo
 	const fs::path sdk = getenv("PS2SDK");
 	run({ "mips64r5900el-ps2-elf-g++", "-std=c++23", "-O2", "-G0", "-D_EE", std::format("-DNEUTRINO_SIZE={}", program.size()), std::format("-DNEUTRINO_SUM={}u", sum), "-DGAMES=" + games, "-fno-exceptions", "-fno-rtti",
 	      "-I" + (root() / "include").string(), "-I" + (sdk / "ee/include").string(), "-I" + (sdk / "common/include").string(), "-T" + (sdk / "ee/startup/linkfile").string(), "-L" + (sdk / "ee/lib").string(), "-Wl,-zmax-page-size=128", "-s",
-	      (root() / "console/start/start.cpp").string(), "--embed-dir=" + (sdk / "iop/irx").string(), "--embed-dir=" + (build / "start").string(), "-o", (app / "irxme.elf").string(), "-lpatches", "-ldebug", "-lpad", "-lfileXio" });
+	      (root() / "console/start/start.cpp").string(), "--embed-dir=" + (sdk / "iop/irx").string(), "--embed-dir=" + (build / "start").string(), "-o", (app / "irxme.elf").string(), "-lpatches", "-lpad", "-lfileXio" });
 	save(w / "README.txt", windows(load_text(root() / "console/README.txt")));
 
 	if (with_test) {                                        // for "screen = test"
@@ -79,6 +79,7 @@ void make_console(const fs::path &neutrino, const std::optional<std::string> &mo
 	fs::create_directories(n / "licences");
 	fs::copy(root() / "LICENSE", n / "licences/PS2-IRX-ME.txt");
 	fs::copy(neutrino / "LICENSE", n / "licences/Neutrino.txt");
+	fs::copy(root() / "console/start/look/UBUNTU-FONT-LICENCE.txt", n / "licences/Ubuntu font.txt");
 	save(n / "licences/Changes to Neutrino.txt", std::string_view("Neutrino: https://github.com/rickgaiser/neutrino\r\n\r\nIts own files are unchanged. PS2-IRX-ME adds:\r\n"
 		"- config/bsd-usb-small.toml and modules/usbd_small.irx: copies that use less memory (tools/savings.cpp)\r\n"
 		"- config/irxme-*.toml, modules/irxme*.irx: PS2-IRX-ME itself, https://github.com/Primogenitor33/ps2-irx-me\r\n"));
