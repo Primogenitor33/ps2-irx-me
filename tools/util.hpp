@@ -6,6 +6,7 @@
 #include <format>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -27,6 +28,10 @@ std::string load_text(const fs::path &);
 void save(const fs::path &, std::span<const u8>);
 void save(const fs::path &, std::string_view);
 fs::path temporary_folder();
+std::optional<std::string> environment(const char *name);
+void set_environment(const char *name, const std::string &value);
+fs::path own_program(const char *called);          // the full path of this one
+std::vector<std::string> arguments(int argc, char **argv);
 
 // Runs a program without a shell. Returns its output, throws when it fails.
 std::string run(const std::vector<std::string> &command);

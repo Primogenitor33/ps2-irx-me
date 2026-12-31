@@ -120,3 +120,19 @@ You compile `irxme` by hand only once. It rebuilds itself when its own source ch
 
 The `latest` archives change over time. If a new one breaks the build, note the output
 of the three commands above in your bug report.
+
+## The small compiler packages
+
+`./irxme compiler` packs what compiling plugins needs, for programs such as mod managers. The one for Windows is made on
+Linux too, and needs three more things:
+
+- Ubuntu's `g++-mingw-w64-x86-64-posix` and `zip`
+- `ps2dev-windows-latest.tar.gz` from [ps2dev](https://github.com/ps2dev/ps2dev/releases), unpacked
+- the DLLs it is missing, from [MSYS2's mingw32 packages](https://repo.msys2.org/mingw/mingw32/), unpacked into one folder: `gmp`, `isl`,
+  `libgcc`, `libiconv`, `libwinpthread`, `mpc`, `mpfr`, `zstd`
+
+```
+./irxme compiler --windows PS2DEV --dlls FOLDER/mingw32
+```
+
+Both give the same plugins, byte for byte, if both PS2DEV downloads have the same GCC version.

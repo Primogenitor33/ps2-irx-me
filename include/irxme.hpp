@@ -111,6 +111,13 @@ int hook_instruction(u32 addr, Callback *cb, void *user = nullptr) asm("irxme_ho
 // address of a function pointer, or 0) receives an address that calls the
 // original. It is written before the hook goes live.
 int hook_native(u32 func, u32 ee_replacement, u32 ee_slot = 0) asm("irxme_hook_native");
+// Your function may change any register: the core keeps those the game or another
+// mod may count on, and carries over up to eight stack arguments.
+//
+// hook_jump: for code that goes on elsewhere instead of returning, or needs the
+// caller's stack. A plain jump, nothing is kept. The slot receives an address that
+// runs the two replaced instructions and continues behind them.
+inline int hook_jump(u32 at, u32 ee_code, u32 ee_slot = 0) { return hook_native(at, ee_code | 1, ee_slot); }
 // ERR_BUSY: another hook was placed on top. A callback hook is then muted; a
 // native hook stays active, so unhook in reverse order.
 int unhook(int id) asm("irxme_unhook");

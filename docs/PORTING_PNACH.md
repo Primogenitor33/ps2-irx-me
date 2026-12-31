@@ -75,7 +75,7 @@ IRXME_PLUGIN("mymod", 1, 0)
 ```
 
 If the cave is easy to understand, write it in C++ instead: a function with `IRXME_EXPORT`, and
-[`hook_native`](PLUGIN_GUIDE.md#ee-code) to reach it. `IRXME_REPLACE` changes a single word.
+[`hook_native`](PLUGIN_GUIDE.md#ee-code) to reach it. Assembly that goes on somewhere else instead of returning needs `hook_jump`. `IRXME_REPLACE` changes a single word.
 
 ## Things to check
 

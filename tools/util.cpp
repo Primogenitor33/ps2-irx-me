@@ -2,8 +2,13 @@
 #include <cerrno>
 #include <cstdlib>
 #include <fstream>
+#ifdef _WIN32
+#include <windows.h>
+#include <shellapi.h>
+#else
 #include <sys/wait.h>
 #include <unistd.h>
+#endif
 
 Bytes load(const fs::path &p)
 {
@@ -20,6 +25,95 @@ void save(const fs::path &p, std::span<const u8> d)
 	if (!f) fail("can't write {}", p.string());
 }
 void save(const fs::path &p, std::string_view s) { save(p, std::span(reinterpret_cast<const u8 *>(s.data()), s.size())); }
+
+#ifdef _WIN32
+// Paths and arguments are UTF-8 here, and wide on the way to Windows.
+static std::wstring wide(std::string_view s) { return fs::path(std::u8string(s.begin(), s.end())).wstring(); }
+static std::string narrow(const std::wstring &s) { auto u = fs::path(s).u8string(); return { u.begin(), u.end() }; }
+
+std::optional<std::string> environment(const char *name)
+{
+	const wchar_t *v = _wgetenv(wide(name).c_str());
+	return v ? std::optional(narrow(v)) : std::nullopt;
+}
+void set_environment(const char *name, const std::string &value) { _wputenv_s(wide(name).c_str(), wide(value).c_str()); }
+fs::path own_program(const char *)
+{
+	wchar_t name[32768];
+	return std::wstring(name, GetModuleFileNameW(nullptr, name, std::size(name)));
+}
+std::vector<std::string> arguments(int, char **)
+{
+	int n = 0;
+	wchar_t **w = CommandLineToArgvW(GetCommandLineW(), &n);
+	std::vector<std::string> v;
+	for (int i = 1; i < n; i++) v.push_back(narrow(w[i]));
+	LocalFree(w);
+	return v;
+}
+fs::path temporary_folder()
+{
+	for (u32 i = GetCurrentProcessId(); ; i += 7919)
+		if (fs::path t = fs::temp_directory_path() / std::format("irxme-{}", i); fs::create_directory(t)) return t;
+}
+
+// As CommandLineToArgvW() and the C library take it apart again.
+static std::wstring quoted(const std::wstring &s)
+{
+	if (!s.empty() && s.find_first_of(L" \t\"") == s.npos) return s;
+	std::wstring q = L"\"";
+	std::size_t slashes = 0;
+	for (wchar_t c : s) {
+		if (c == L'"') q.append(slashes + 1, L'\\');
+		slashes = c == L'\\' ? slashes + 1 : 0;
+		q += c;
+	}
+	return q.append(slashes, L'\\') + L"\"";
+}
+std::string run(const std::vector<std::string> &command)
+{
+	std::string line, text;
+	std::wstring all;
+	for (auto &s : command) { line += s + " "; all += (all.empty() ? L"" : L" ") + quoted(wide(s)); }
+	SECURITY_ATTRIBUTES inherit{ sizeof inherit, nullptr, TRUE };
+	HANDLE out, in;
+	if (!CreatePipe(&out, &in, &inherit, 0)) fail("CreatePipe failed");
+	SetHandleInformation(out, HANDLE_FLAG_INHERIT, 0);
+	STARTUPINFOW start{};
+	start.cb = sizeof start;
+	start.dwFlags = STARTF_USESTDHANDLES;
+	start.hStdOutput = start.hStdError = in;
+	PROCESS_INFORMATION process{};
+	const BOOL good = CreateProcessW(nullptr, all.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &start, &process);
+	const DWORD error = GetLastError();
+	CloseHandle(in);
+	if (!good) { CloseHandle(out); fail("{}\n{} can't be started (Windows error {})", line, command[0], error); }
+	char buf[4096];
+	for (DWORD n; ReadFile(out, buf, sizeof buf, &n, nullptr) && n; ) text.append(buf, n);
+	CloseHandle(out);
+	WaitForSingleObject(process.hProcess, INFINITE);
+	DWORD status = 1;
+	GetExitCodeProcess(process.hProcess, &status);
+	CloseHandle(process.hProcess);
+	CloseHandle(process.hThread);
+	std::erase(text, '\r');
+	if (status) fail("{}\n{}{}", line, text, status >= 0xC0000000 ? std::format("Windows error {:#x}", status) : "");
+	return text;
+}
+#else
+std::optional<std::string> environment(const char *name)
+{
+	const char *v = std::getenv(name);
+	return v ? std::optional<std::string>(v) : std::nullopt;
+}
+void set_environment(const char *name, const std::string &value) { setenv(name, value.c_str(), 1); }
+fs::path own_program(const char *called)
+{
+	std::error_code none;
+	fs::path p = fs::read_symlink("/proc/self/exe", none);
+	return p.empty() ? fs::weakly_canonical(called) : p;
+}
+std::vector<std::string> arguments(int argc, char **argv) { return { argv + 1, argv + argc }; }
 fs::path temporary_folder()
 {
 	std::string t = (fs::temp_directory_path() / "irxme-XXXXXX").string();
@@ -58,6 +152,7 @@ std::string run(const std::vector<std::string> &command)
 	}
 	return text;
 }
+#endif
 
 Elf::Elf(Bytes d) : data(std::move(d))
 {

@@ -48,6 +48,17 @@ template <class R, class... A> void hook(u32 at, R (*function)(A...))
 	static volatile u32 unused;
 	hook(at, function, unused);
 }
+// For code that goes on elsewhere instead of returning, or needs the caller's stack: a plain jump that keeps no registers.
+// With hook(), the core keeps those that the game or another mod may count on.
+template <class R, class... A> void hook_jump(u32 at, R (*code)(A...), volatile u32 &original_slot)
+{
+	hook(at, reinterpret_cast<R (*)(A...)>(reinterpret_cast<u32>(code) | 1), original_slot);
+}
+template <class R, class... A> void hook_jump(u32 at, R (*code)(A...))
+{
+	static volatile u32 unused;
+	hook_jump(at, code, unused);
+}
 
 // To the PCSX2 log. %d %u %x %c %s, with a width such as %08x. No floats.
 template <class... A> void print(const char *format, A... values)

@@ -6,6 +6,12 @@
   looks into the folders `DVD` and `CD`. `p3fes.iso` and `rac1.iso` still work.
 - The launcher stops and names the folder if a game has no mods folder. Before, only `cannot open host:...` showed up later.
 - The console self-test shows the values it got when the hook check fails.
+- Hooks in EE code (`hook_native`, and `hook` in main RAM plugins) keep the registers that the original might have left alone. Two
+  mods could disturb each other before: with Widescreen 1.1, the entries of Quick Travel+'s list were drawn on top of each other.
+  Finished plugins don't have to be built again.
+- New: `hook_jump`, for assembly that goes on elsewhere instead of returning. It keeps no registers, as `hook_native` did before.
+- `irxme compiler` makes a small package that only compiles plugins, for mod managers: nothing to install, 17 MB for 64-bit
+  Linux and WSL, 48 MB for 64-bit Windows.
 
 ## 1.0.0
 

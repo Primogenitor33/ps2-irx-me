@@ -88,7 +88,7 @@ static void many()
 	T(ok == N);
 	for (i = ok = 0; i < N; i++) ok += call(code + 16 * i, 5) == u32(5 + 1 + i);
 	T(ok == N && hits == N);
-	for (i = ok = 0; i < 12; i++) ok += hook(code, stack_before, stack_after, (void *)i) == i + id[0];   // the places are used again
+	for (i = ok = 0; i < 12; i++) ok += hook(code, stack_before, stack_after, (void *)i) == id[i];   // the places are used again
 	T(ok == 12);
 	T(call(code, 5) == 5 + 12 + 1 + 12);
 	for (i = ok = 0; i < 150; i++) ok += (block[i] = alloc(16)) != 0;
@@ -170,6 +170,12 @@ IRXME_PLUGIN("testplug", 1, 0)
 	ids[0] = hook(0x330300, ch1, 0, &chain1);
 	ids[1] = hook(0x330300, ch1, 0, &chain2);
 	T(hook_native(0x330200, ee::native, ee::original_slot) >= 0);
+	T(call(ee::keeps) == 1);
+	T(call(ee::call_ten) == 328 && hook_native(ee::ten, ee::my_ten, ee::original_ten_slot) >= 0 && call(ee::call_ten) == 428);
+	T(hook_native(ee::guarded, ee::stack_pointer) >= 0 && (r = hook_jump(ee::direct, ee::stack_pointer), int(r) >= 0));
+	T(hook_jump(ee::middle + 8, ee::detour, ee::after_middle) >= 0 && call(ee::middle, 1) == 3 && call(ee::middle, 0) == 500);
+	T(call(ee::distances) == 272);                          // direct: 0, in the upper half
+	T(unhook(int(r)) == 0 && call(ee::direct) == 0);
 	T(on_frame(frame, 0) == 0);
 	T(find(0x300000, 0x300040, { { 0x12345678 } }) == 0);
 	T(on_code_change(code_changed) == (game.code_loader ? 0 : ERR_ARG));

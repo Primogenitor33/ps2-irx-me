@@ -126,6 +126,7 @@ everywhere, and `irxme::game` is not available to it:
 | React to something that happens now and then | `hook` |
 | Keep a value pinned, check something every frame | `on_frame` |
 | Hook something that runs many times per frame | `hook_native` with EE code |
+| Jump out of a function and go on elsewhere | [`hook_jump`](#ee-code) with assembly |
 | Change how the game plays, or save IOP memory | [A plugin in main RAM](#plugins-in-main-ram) |
 | Port a pnach with code caves | [EE code with `IRXME_PATCH`](PORTING_PNACH.md) |
 
@@ -137,7 +138,7 @@ thousand times per frame.
 
 A console has little IOP memory left once a game runs: about 150 KB in Ratchet & Clank from disc. Main RAM has much
 more room, so if your plugin mainly changes what the game does, let it live there. It takes **no IOP memory at all**,
-its hooks cost next to nothing, and it needs no `IRXME_EE_SLOT`: the loader finds a place for it.
+its hooks cost little, and it needs no `IRXME_EE_SLOT`: the loader finds a place for it.
 
 ```bash
 cp -r plugins/ram_template plugins/mymod
@@ -227,6 +228,13 @@ Two rules:
   of 16 at all times, or a thread switch damages `$gp` and the game can freeze. The compiler
   doesn't guarantee that, so the build corrects its output. `alloca` and variable-length arrays
   can't be corrected and stop the build. In assembly you have to take care of it yourself.
+
+A hooked function may change any register. The core keeps those that the original might have left alone, because code
+patched in by another mod can count on them: all but the results, `$1`, `$4` to `$15`, `$24`, `$25` (the lower 64 bits) and
+`$f1` to `$f19`. That takes about 130 instructions per call. Up to eight arguments on the stack are carried over.
+
+Assembly that jumps somewhere else instead of returning can't get its registers back, so use `hook_jump` for it, here and in main
+RAM plugins. It is a plain jump: nothing is kept, and the stack is the caller's. `hook_native` was like that in version 1.0.0.
 
 If the plugin only installs EE code, return `MODULE_NO_RESIDENT_END`. The module is then unloaded
 and its IOP memory freed; the EE code stays.

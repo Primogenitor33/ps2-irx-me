@@ -47,7 +47,7 @@ IRXME_RAM_PLUGIN("ramplug")
 	hook(0x330100, my_ta, original_ta_slot);
 	write_code(0x300170, hooked_twice);
 	hook(0x300170, twice);
-	hook(0x300170, twice);
+	hook_jump(0x300170, twice);
 	print("[ram] %s %d %u %x %08x %c%% %5d\n", "text", -12, 12, 0xBEEF, 0xBEEF, 'z', 34);
 	print("[ram] start: %d checks, %d bad\n", checks, bad);
 }

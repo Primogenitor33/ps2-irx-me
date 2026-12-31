@@ -7,6 +7,113 @@ IRXME_EXPORT __attribute__((noinline)) int deep(int n)      /* calls itself, so 
 	int (*volatile again)(int) = deep;
 	return n ? again(n - 1) + 1 : 0;
 }
+/* A native hook changes no register that the original leaves alone. Loads all of them, calls
+ * the hooked tb() and looks again. 1: fine, 0: one was changed. */
+IRXME_EXPORT int keeps();
+IRXME_CODE(R"(
+	.globl keeps
+keeps:	addiu $sp, $sp, -32
+	sd    $31, 0($sp)
+	lui   $4, 0x5a00
+	.irp r,5,6,7,8,9,10,11,12,13,14,15,24,25
+	addiu $\r, $4, \r
+	dsll32 $\r, $\r, 0
+	ori   $\r, $\r, \r
+	.endr
+	.irp r,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19
+	addiu $2, $4, \r
+	mtc1  $2, $f\r
+	.endr
+	li    $4, 3
+	li    $1, 0x1234
+	jal   0x330200
+	 nop
+	li    $3, 3
+	bne   $4, $3, 1f
+	 li   $3, 0x1234
+	bne   $1, $3, 1f
+	 nop
+	lui   $4, 0x5a00
+	.irp r,5,6,7,8,9,10,11,12,13,14,15,24,25
+	addiu $3, $4, \r
+	dsll32 $3, $3, 0
+	ori   $3, $3, \r
+	bne   $3, $\r, 1f
+	 nop
+	.endr
+	.irp r,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19
+	addiu $3, $4, \r
+	mfc1  $2, $f\r
+	bne   $2, $3, 1f
+	 nop
+	.endr
+	b     2f
+	 li   $2, 1
+1:	li    $2, 0
+2:	ld    $31, 0($sp)
+	jr    $31
+	 addiu $sp, $sp, 32
+)");
+/* Arguments on the stack, and hook_jump(): that code has the caller's own $sp. */
+IRXME_EXPORT __attribute__((noinline)) int ten(int a, int b, int c, int d, int e, int f, int g, int h, int i, int j)
+{ asm volatile("" ::: "memory"); return a + b + c + d + e + f + g + h + 10 * i + 100 * j; }
+IRXME_ORIGINAL(int, original_ten, int, int, int, int, int, int, int, int, int, int);
+IRXME_EXPORT int my_ten(int a, int b, int c, int d, int e, int f, int g, int h, int i, int j) { return original_ten(a, b, c, d, e, f, g, h, i, j + 1); }
+IRXME_EXPORT int call_ten() { int (*volatile p)(int, int, int, int, int, int, int, int, int, int) = ten; return p(1, 1, 1, 1, 1, 1, 1, 1, 2, 3); }
+IRXME_EXPORT int guarded(); IRXME_EXPORT int direct(); IRXME_EXPORT int stack_pointer(); IRXME_EXPORT int distances();
+IRXME_CODE(R"(
+	.globl guarded, direct, stack_pointer, distances
+guarded: li   $2, 0
+	li    $2, 0
+	jr    $31
+	 nop
+direct:	li    $2, 0
+	li    $2, 0
+	jr    $31
+	 nop
+stack_pointer:
+	jr    $31
+	 move $2, $sp
+distances:
+	addiu $sp, $sp, -16
+	sd    $31, 0($sp)
+	jal   direct
+	 nop
+	subu  $3, $sp, $2
+	sll   $3, $3, 16
+	sw    $3, 8($sp)
+	jal   guarded
+	 nop
+	subu  $2, $sp, $2
+	lw    $3, 8($sp)
+	or    $2, $2, $3
+	ld    $31, 0($sp)
+	jr    $31
+	 addiu $sp, $sp, 16
+)");
+/* hook_jump() in the middle of a function: goes back behind the hook, or for 0 to another place. */
+IRXME_EXPORT int middle(int); IRXME_EXPORT int detour();
+IRXME_SHARED(u32, after_middle);
+IRXME_CODE(R"(
+	.globl middle, detour
+middle:	addiu $sp, $sp, -16
+	sd    $4, 0($sp)
+	li    $2, 1
+	li    $25, 2
+	addu  $2, $2, $25
+	ld    $4, 0($sp)
+	jr    $31
+	 addiu $sp, $sp, 16
+detour:	lui   $24, %hi(after_middle)
+	lw    $24, %lo(after_middle)($24)
+	beqz  $4, 1f
+	 nop
+	jr    $24
+	 nop
+1:	li    $2, 500
+	jr    $31
+	 addiu $sp, $sp, 16
+)");
 IRXME_SHARED(u32, target);
 IRXME_REPLACE(00300100, volatile u32 *, &target);      /* a word of the "game" that points here */
 IRXME_CODE(".globl counter_code\n counter_code: lui $2, %hi(target)\n jr $31\n lw $2, %lo(target)($2)");

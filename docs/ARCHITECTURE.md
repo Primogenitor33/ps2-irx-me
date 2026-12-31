@@ -68,6 +68,9 @@ slots, saves the complete register set there and continues on the slot's own sta
 original runs on the game's stack at the caller's depth, because some game threads have very
 little to spare.
 
+A native hook goes to EE code without the IOP. Its stub saves the registers that the original might have left alone, on the
+game's stack, and calls the replacement with copies of eight stack arguments. `hook_jump` is only the jump.
+
 ## Plugins in main RAM
 
 A `.ram` file is an EE program, linked for address 0, with a list of the places that contain addresses. The core asks for
@@ -94,6 +97,8 @@ disappears because the IOP was reset.
 - It corrects the compiler's stack frames in EE code to multiples of 16 (`tools/build.cpp`).
 - It turns the loader into a pnach and into codes for Neutrino (`tools/patches.cpp`).
 - It contains the simulator and the tests.
+- It packs itself with the needed part of the compilers, for programs that build plugins
+  ([small compiler packages](TOOLCHAIN.md#the-small-compiler-packages)).
 
 Assembly is left only where C++ can't express something: register saving, stack switching and
 kernel mode. It is inside the `.cpp` files.

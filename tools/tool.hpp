@@ -33,6 +33,7 @@ Bytes wad_pack(std::span<const u8>);
 
 // ---- console.cpp
 void make_console(const fs::path &neutrino, const std::optional<std::string> &mods, const std::string &version, bool with_test);
+void make_compiler(const std::string &version, const std::optional<fs::path> &windows, const std::optional<fs::path> &dlls);
 
 // ---- savings.cpp
 std::string small_drives(const irxme::Game &);

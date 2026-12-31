@@ -12,9 +12,9 @@ using irxme::Game;
 static fs::path sdk()
 {
 	static const fs::path p = [] {
-		const char *e = std::getenv("PS2SDK");
-		if (!e || !fs::exists(fs::path(e) / "iop/startup/linkfile")) fail("Set PS2DEV and PS2SDK first, see docs/TOOLCHAIN.md");
-		return fs::path(e);
+		auto e = environment("PS2SDK");
+		if (!e || !fs::exists(fs::path(*e) / "iop/startup/linkfile")) fail("Set PS2DEV and PS2SDK first, see docs/TOOLCHAIN.md");
+		return fs::path(*e);
 	}();
 	return p;
 }
@@ -146,7 +146,9 @@ static void compile_for_game(const Entry &e, const fs::path &source, const fs::p
 	raw.replace_extension(".raw.s");
 	fixed.replace_extension(".s");
 	compile(flags, source, raw, "-S");
-	save(fixed, align_stack(load_text(raw), source.string()));
+	std::string assembly = load_text(raw);
+	std::erase(assembly, '\r');                             // the compiler for Windows writes them
+	save(fixed, align_stack(assembly, source.string()));
 	compile(flags, fixed, object);
 }
 

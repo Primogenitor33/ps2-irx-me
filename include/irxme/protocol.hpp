@@ -21,7 +21,7 @@ enum HookFlag : unsigned int {
 	HOOK_PRE = 1,                                 // callback before the original function
 	HOOK_POST = 2,                                // callback after it returned
 	HOOK_MID = 4,                                 // arbitrary instruction, all registers
-	HOOK_NATIVE = 8,                              // jump straight to EE code
+	HOOK_NATIVE = 8,                              // EE code, no IOP round trip
 };
 enum Event : unsigned int { EV_PRE = 1, EV_POST, EV_FRAME };
 

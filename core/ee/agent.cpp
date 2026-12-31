@@ -30,13 +30,15 @@ static_assert(__builtin_offsetof(Frame, scratch) == FRAME_SCRATCH_OFFSET);
 // Each active hook owns a slot: private stack at the bottom, frame on top.
 constexpr int SLOT_STACK = SLOT_SIZE - sizeof(Frame);
 constexpr int ENTRY = 80;           // bytes borrowed from the game's stack, briefly
+constexpr int NATIVE = 272;         // the same for native hooks, while they run
 static_assert(sizeof(Frame) == 1216);
 
 struct Desc {
 	u32 tail;               // how a hook returns to the game
 	u32 pass;               // straight to the original
 	u32 addr, flags, id, live, orig[2];
-	u32 stub[8];            /* what the game jumps to       */
+	u32 stub[7];            /* what the game jumps to       */
+	u32 native;
 	u32 tramp[4];           /* moved instructions + return  */
 	u32 tailcode[4], passcode[4];
 };
@@ -44,6 +46,7 @@ static_assert(sizeof(Desc) == HOOK_SIZE);
 
 extern "C" {
 void hook_common();
+void native_common();
 void call_frame(Frame *f, u32 func);
 void call_registers(const u32 *in, u32 *out, u32 stack);
 void agent_entry();
@@ -207,7 +210,8 @@ static int insn_kind(u32 w)
 	return 0;
 }
 static u32 jump_to(u32 a) { return 0x08000000 | (a >> 2 & 0x03ffffff); }
-static u32 jump_of(const Desc *d) { return d->flags & HOOK_NATIVE ? d->stub[0] : jump_to(ptr(d->stub)); }
+/* hook_jump() sets the lowest bit of the address: go there directly. */
+static u32 jump_of(const Desc *d) { return d->flags & HOOK_NATIVE && d->native & 1 ? jump_to(d->native) : jump_to(ptr(d->stub)); }
 
 static int do_hook(u32 id, u32 addr, u32 flags, u32 native, u32 slot)
 {
@@ -225,8 +229,13 @@ static int do_hook(u32 id, u32 addr, u32 flags, u32 native, u32 slot)
 	d->orig[1] = d->tramp[1] = t[1];
 	d->tramp[2] = jump_to(addr + 8);
 	d->tramp[3] = 0;
+	d->native = native;
 	if (flags & HOOK_NATIVE) {
-		d->stub[0] = jump_to(native);
+		d->stub[0] = 0x27BD0000 | (-NATIVE & 0xffff);    /* addiu sp, sp, -NATIVE */
+		d->stub[1] = 0xFFA10048;                         /* sd    at, 72(sp)       */
+		d->stub[2] = 0x3C010000 | ((u32)d >> 16);        /* lui   at, hi(d)        */
+		d->stub[3] = jump_to((u32)native_common);
+		d->stub[4] = 0x34210000 | ((u32)d & 0xffff);     /* ori   at, at, lo(d)    */
 	} else {
 		d->stub[0] = 0x27BD0000 | (-ENTRY & 0xffff);     /* addiu sp, sp, -ENTRY */
 		d->stub[1] = 0x7FA10000;                         /* sq    at, 0(sp)        */
@@ -252,7 +261,7 @@ static int do_hook(u32 id, u32 addr, u32 flags, u32 native, u32 slot)
 	flush_code();
 	st = irq_off();
 	t[1] = 0;
-	t[0] = (flags & HOOK_NATIVE) ? d->stub[0] : jump_to(ptr(d->stub));
+	t[0] = jump_of(d);
 	irq_restore(st);
 	flush_code();
 	return 0;
@@ -799,6 +808,43 @@ hook_common:
 	jr    $1                        /* tail restores $at and sp */
 	 nop
 
+/* Reached from the stub of a native hook: sp already lowered by %[native_room], original $at at 72(sp), $at = descriptor.
+ *
+ * Compiled code may change registers that the original leaves alone, and code patched in by another mod may count on
+ * those. So all but the results are kept: $1, $4 to $15, $24, $25 (their lower 64 bits), $f1 to $f19. Up to eight
+ * arguments on the stack are carried over. */
+	.globl native_common
+native_common:
+	sd    $31, 64($sp)
+	.irp r,4,5,6,7,8,9,10,11,12,13,14,15
+	sd    $\r, (80+(\r-4)*8)($sp)
+	.endr
+	sd    $24, 176($sp)
+	sd    $25, 184($sp)
+	.irp r,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19
+	swc1  $f\r, (188+\r*4)($sp)
+	.endr
+	.irp n,0,1,2,3,4,5,6,7
+	ld    $15, (%[native_room]+\n*8)($sp)
+	sd    $15, (\n*8)($sp)
+	.endr
+	ld    $15, 168($sp)
+	lw    $1, %[native]($1)
+	jalr  $1
+	 nop
+	.irp r,4,5,6,7,8,9,10,11,12,13,14,15
+	ld    $\r, (80+(\r-4)*8)($sp)
+	.endr
+	ld    $24, 176($sp)
+	ld    $25, 184($sp)
+	.irp r,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19
+	lwc1  $f\r, (188+\r*4)($sp)
+	.endr
+	ld    $1, 72($sp)
+	ld    $31, 64($sp)
+	jr    $31
+	 addiu $sp, $sp, %[native_room]
+
 /* void call_frame(Frame *f, u32 func)
  * Runs func with the frame's argument registers on the game's own stack, at
  * the caller's sp: stack arguments are in place and func has exactly the
@@ -877,4 +923,4 @@ call_registers:
 	.set pop
 )" :: FIELD(hilo), FIELD(fpr), FIELD(fcr31), FIELD(desc), FIELD(skip), FIELD(cookie), FIELD(used), FIELD(savesp),
 	[tail] "i"(__builtin_offsetof(Desc, tail)), [pass] "i"(__builtin_offsetof(Desc, pass)),
-	[stack] "i"(SLOT_STACK), [entry] "i"(ENTRY));
+	[native] "i"(__builtin_offsetof(Desc, native)), [native_room] "i"(NATIVE), [stack] "i"(SLOT_STACK), [entry] "i"(ENTRY));

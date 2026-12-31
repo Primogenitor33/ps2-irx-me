@@ -4,7 +4,9 @@
 #include "tool.hpp"
 #include <algorithm>
 #include <cstdlib>
+#ifndef _WIN32
 #include <unistd.h>
+#endif
 
 static fs::path executable;
 fs::path root() { return executable.parent_path(); }
@@ -24,8 +26,9 @@ static std::vector<const Entry *> chosen(std::span<const std::string> a)
 	return v;
 }
 
-static void rebuild_if_outdated(char **argv)
+static void rebuild_if_outdated([[maybe_unused]] char **argv)
 {
+#ifndef _WIN32                                             // there, only the package of "irxme compiler" is supported
 	auto built = fs::last_write_time(executable);
 	std::vector<std::string> sources;
 	bool outdated = false;
@@ -54,6 +57,24 @@ static void rebuild_if_outdated(char **argv)
 	fs::rename(executable.string() + ".new", executable);
 	setenv("IRXME_REBUILT", "1", 1);
 	execv(executable.c_str(), argv);
+#endif
+}
+
+// The package of "irxme compiler" brings its own.
+static void use_own_compiler()
+{
+	const fs::path c = root() / "compiler";
+#ifdef _WIN32
+	const char separator = ';';                             // Windows looks for DLLs in PATH, too
+#else
+	const char separator = ':';
+	set_environment("LD_LIBRARY_PATH", (c / "lib").string());
+#endif
+	std::string path;
+	for (auto d : { "ee/bin", "iop/bin", "ps2sdk/bin", "lib" }) path += (c / d).make_preferred().string() + separator;
+	set_environment("PATH", path + environment("PATH").value_or("/usr/bin:/bin"));
+	set_environment("PS2DEV", c.string());
+	set_environment("PS2SDK", (c / "ps2sdk").string());
 }
 
 static std::string version_text()
@@ -129,6 +150,12 @@ static int command(const std::vector<std::string> &a)
 		if (!neutrino) fail("irxme console --neutrino FOLDER [--mods FOLDER] [--test]");
 		make_console(fs::absolute(*neutrino), option("--mods"), version_text(), std::ranges::contains(a, "--test"));
 	}
+	else if (what == "compiler") {
+		std::optional<fs::path> windows, dlls;
+		if (auto o = option("--windows")) windows = fs::absolute(*o);
+		if (auto o = option("--dlls")) dlls = fs::absolute(*o);
+		make_compiler(version_text(), windows, dlls);
+	}
 	else if (what == "clean") { for (auto d : { "build", "dist", "release" }) fs::remove_all(root() / d); }
 	else {
 		say("irxme build [GAME]                       everything for one game, or for all, into dist/\n"
@@ -139,6 +166,7 @@ static int command(const std::vector<std::string> &a)
 		    "irxme vfs ...                            the file a real console writes into\n"
 		    "irxme stand-in GAME                      test programs for PCSX2\n"
 		    "irxme console --neutrino FOLDER [--mods FOLDER] [--test]  the package for a real console\n"
+		    "irxme compiler [--windows PS2DEV --dlls FOLDER]  a small package that only compiles plugins, for mod managers\n"
 		    "irxme release                            test everything, then write the download for PCSX2 into release/\n"
 		    "irxme clean");
 		return what.empty() ? 0 : 2;
@@ -149,12 +177,14 @@ static int command(const std::vector<std::string> &a)
 int main(int argc, char **argv)
 {
 	try {
-		std::error_code none;
-		executable = fs::read_symlink("/proc/self/exe", none);
-		if (executable.empty()) executable = fs::weakly_canonical(argv[0]);
+		executable = own_program(argv[0]);
 		if (!fs::exists(root() / "include/irxme.hpp")) fail("keep the irxme program in the repository's main folder");
-		rebuild_if_outdated(argv);
-		return command({ argv + 1, argv + argc });
+		const std::vector<std::string> a = arguments(argc, argv);
+		if (!fs::exists(root() / "compiler")) { rebuild_if_outdated(argv); return command(a); }
+		use_own_compiler();
+		if (a.size() >= 2 && a[0] == "plugin") return command(a);
+		say("irxme plugin FOLDER [--game GAME] [--out FOLDER]  build one plugin");
+		return a.empty() ? 0 : 2;
 	} catch (std::exception &e) {
 		std::cerr << "irxme: " << e.what() << '\n';
 		return 1;
