@@ -25,8 +25,8 @@ Real emulator and BIOS, no game needed:
 ```
 
 This creates `build/p3fes/pcsx2/{basic,sdk,hostfs}/game.elf`, small programs with the game's CRC, so the shipped pnach applies to them. Put the `irxme` folder from `dist` next to one, for
-`sdk` with `build/p3fes/test/testplug/testplug.irx` and the line `testplug.irx one two` in `plugins.txt`, and
-boot it with `pcsx2-qt -elf .../game.elf`. The log ends with `late: 86 checks, 0 bad` and
+`sdk` with `build/p3fes/test/testplug.irx` and the line `testplug.irx one two` in `plugins.txt`, and
+boot it with `pcsx2-qt -elf .../game.elf`. The log ends with `late: 113 checks, 0 bad` and
 `GAME done`.
 
 Two things to know when automating PCSX2:
