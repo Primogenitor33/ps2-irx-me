@@ -23,6 +23,8 @@ Plugins built for 1.0.0 keep working, with one rare exception, see "Plugins". On
 - The launcher stops its drivers and the USB controller before it goes back to the PS2 menu. Opening it again from there could hang.
 - The loader and mods could read old values from the IOP's data cache instead of what the game's side had just written. PCSX2 doesn't
   have this cache.
+- The core and the console's file driver set their variables to zero themselves when they start, and log it if that was needed. On a
+  real PS2, Persona 3 FES sometimes froze at the start after a session of another game, with signs of leftovers in them.
 - The list of loaded mods stays on the TV for 15 seconds instead of 5. The self-test shows the values it got when the hook check fails.
 
 **Games**

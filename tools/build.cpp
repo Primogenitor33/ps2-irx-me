@@ -228,7 +228,7 @@ static std::string import_tables(const std::vector<fs::path> &objects, const std
 	std::map<std::string, std::map<int, std::string>> libraries;
 	auto &[functions, versions] = known_imports();
 	for (auto &w : wanted) {
-		if (defined.contains(w)) continue;
+		if (defined.contains(w) || w.starts_with("irxme_variables")) continue;     // from the linker script
 		auto f = functions.find(w);
 		if (f == functions.end()) fail("{}: {} is not defined, and no IOP library provides it", name, w);
 		libraries[f->second.library][f->second.number] = w;
@@ -253,6 +253,10 @@ static void link_irx(const Entry &e, std::vector<fs::path> objects, const fs::pa
 	std::string script = load_text(sdk() / "iop/startup/linkfile");
 	for (auto s : { ".text", ".data", ".bss" })
 		if (std::string from = std::format("*({})", s); script.contains(from)) script.replace(script.find(from), from.size(), std::format("*({0} {0}.*)", s));
+	for (auto [at, before, after] : { std::tuple{ "*(.bss .bss.*)", "irxme_variables = .; ", "" }, { "*(COMMON)", "", " . = ALIGN(4); irxme_variables_end = .;" } }) {
+		if (!script.contains(at)) fail("PS2SDK's linker script has no {}", at);      // clean_start.hpp needs both
+		script.replace(script.find(at), std::strlen(at), std::string(before) + at + after);
+	}
 	save(work / "irx.ld", script);
 	Words link{ IOP + "gcc", "-nostdlib", "-dc", "-r", "-Wl,--force-group-allocation", "-T", (work / "irx.ld").string(), "-o", (work / "linked.elf").string() };
 	for (auto &o : objects) link.push_back(o.string());

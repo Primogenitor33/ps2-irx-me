@@ -101,6 +101,13 @@ static void general_tests(Tests &t)
 	t.expect("plugin for another game is refused",
 		normal(m.calls) == P && contains(m.log, "wrong.irx: not loaded, it was built for") && !contains(m.log, "[template]") && contains(m.log, "[any] works"), m.log);
 
+	{
+		Machine dirty = t.machine(t.host("anyplug.irx\n"), "basic", t.early);
+		dirty.leftovers = true;
+		dirty.run();
+		t.expect("the core starts with leftovers in its variables", normal(dirty.calls) == P && contains(dirty.log, "[any] works") && contains(dirty.log, "cleared leftovers"), dirty.log);
+	}
+
 	d = t.host("anyplug.irx\n");
 	m = simulate(t.host("bigplug.irx\nanyplug.irx\n"));
 	t.expect("plugin that takes the game's IOP memory is refused, the next one loads", contains(m.log, "bigplug.irx: not loaded, it needs") && !contains(m.log, "[big]") && contains(m.log, "[any]"), m.log);

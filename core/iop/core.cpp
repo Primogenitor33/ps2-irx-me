@@ -2,6 +2,7 @@
 #define IRXME_NO_TAG
 #include <irxme.hpp>
 #include <irxme/ram.hpp>
+#include <irxme/clean_start.hpp>
 extern "C" {
 #include <thbase.h>
 #include <thsemap.h>
@@ -748,6 +749,7 @@ extern "C" int _start(int argc, char *argv[])
 	SifDmaTransfer_t d;
 	iop_sema_t s;
 	int i, tr, st, tid;
+	clean_start("irxme");
 	if (argc > 1 && strcmp(argv[1], IRXME_GAME_ID)) {
 		printf("[irxme] wrong game: loader is for %s, this core for " IRXME_GAME_ID "\n", argv[1]);
 		return MODULE_NO_RESIDENT_END;

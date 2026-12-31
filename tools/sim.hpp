@@ -74,6 +74,7 @@ public:
 	std::string string(u32 a) const { return reinterpret_cast<const char *>(&memory.at(a & 0x1fffffff)); }
 	u32 word(u32 a) const { u32 v; std::memcpy(&v, &memory.at(a), 4); return v; }
 	void set_word(u32 a, u32 v) { std::memcpy(&memory.at(a), &v, 4); }
+	void flush_data() { data_cache = {}; }
 private:
 	std::vector<u32> cached, lines;
 	// The IOP's data cache: 1 KB, a store goes to the cache and to RAM. Only words the EE changed behind its back need a copy.
@@ -121,6 +122,7 @@ public:
 	std::set<std::string> string_functions;        // those whose first argument is a string
 	bool internal_loader = true, reference = false, verbose = false;
 	bool rpc_ready = false;
+	bool leftovers = false;                        // IOP: the core's variables aren't 0 when it starts
 	std::function<void(Thread &)> before_step;     // EE only
 
 	explicit Machine(fs::path host_folder);

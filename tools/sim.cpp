@@ -338,6 +338,7 @@ u32 Machine::load_irx(const Bytes &data)
 			else imports[q] = { name, static_cast<int>(n) };
 		}
 	}
+	if (leftovers && !modules) for (u32 a = base + p->file_size; a < base + p->memory_size; a += 4) iop.set_word(a, 0x140 + a % 1024);
 	return base + e.entry;
 }
 constexpr u32 RETURN = 0x1fff00;                   // a module's start function returns here
@@ -413,7 +414,8 @@ void Machine::iop_step(Thread &t)
 	auto memory = [&](u32 p) { return &iop.memory.at(p & 0x1fffffff); };
 	auto text = [&](u32 p) { return reinterpret_cast<char *>(memory(p)); };
 
-	if (is("loadcore", 6)) libraries[std::string(text(a[0] + 12), strnlen(text(a[0] + 12), 8))] = a[0];
+	if (is("loadcore", 5)) iop.flush_data();
+	else if (is("loadcore", 6)) libraries[std::string(text(a[0] + 12), strnlen(text(a[0] + 12), 8))] = a[0];
 	else if (is("thbase", 4)) {
 		u32 function = iop.word(a[0] + 8), stack = iop.word(a[0] + 12), priority = iop.word(a[0] + 16);
 		if (iop.word(a[0]) != 0x2000000 || priority < 1 || priority > 126) fail("CreateThread with bad parameters");

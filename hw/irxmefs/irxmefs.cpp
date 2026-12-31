@@ -23,6 +23,7 @@
 #define IRXME_ANY_GAME
 #include <irxme.hpp>
 #include <irxme/vfs.hpp>
+#include <irxme/clean_start.hpp>
 extern "C" {
 #include <intrman.h>
 #include <ioman.h>
@@ -720,6 +721,7 @@ static u32 *find_library(const char *name)
 }
 extern "C" int _start(int argc, char *argv[])
 {
+	irxme::clean_start("irxmefs");
 	iop_sema_t s;
 	u32 *lib = find_library("bdm\0\0\0\0\0");
 	int i, st;
