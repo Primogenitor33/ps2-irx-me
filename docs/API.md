@@ -69,7 +69,7 @@ if (call(c) == 0)
 | `int hook(u32 func, Callback *before, Callback *after, void *user)` | Callback before and/or after a function. Returns an id |
 | `int hook_instruction(u32 addr, Callback *cb, void *user)` | Callback at any instruction |
 | `int hook_native(u32 func, u32 ee_replacement, u32 ee_slot)` | Redirect a function to EE code. The slot (or 0) receives the address of the original. Your code may change any register, see [EE code](PLUGIN_GUIDE.md#ee-code) |
-| `int hook_jump(u32 at, u32 ee_code, u32 ee_slot)` | For EE code that goes on elsewhere instead of returning: a plain jump, no registers are kept |
+| `int hook_jump(u32 at, u32 ee_code, u32 ee_slot)` | For EE code that goes on elsewhere instead of returning, or reads its return address or the caller's stack: a plain jump, no registers are kept |
 | `int unhook(int id)` | Remove a hook. `ERR_BUSY` if another was placed on top: a callback hook is then muted, a native one stays |
 | `u32 temporary_string(Context &ctx, const char *s)` | Copy a string to EE memory until the hooked function returns. 512 bytes per call of the function, 0 when full |
 
@@ -171,7 +171,7 @@ there as well, except `IRXME_EE_SLOT`, `IRXME_EE_ADDRESS`, `IRXME_EXPORT` and `I
 | `IRXME_EVERY_FRAME { }` | Optional. Once per vertical blank, between two moments of the game. Keep it short |
 | `IRXME_CODE_CHANGE { }` | Optional. At the start and after the game [replaced its code](#games-that-replace-their-own-code). `result` is what the game's code loader returned, 0 at the start |
 | `hook(addr, function, original_slot)` | Replace a game function. Only in `IRXME_RAM_PLUGIN` and `IRXME_CODE_CHANGE`; placed when that function ends. At most 64 per run, or `IRXME_MAX_REQUESTS` if you define it before the include. The slot may be left out |
-| `hook_jump(addr, code, original_slot)` | For assembly that goes on elsewhere instead of returning: a plain jump, no registers are kept |
+| `hook_jump(addr, code, original_slot)` | For code that goes on elsewhere instead of returning, or reads its return address or the caller's stack: a plain jump, no registers are kept |
 | `print(format, ...)` | To the log. `%d %u %x %c %s`, with a width such as `%08x`. No floats |
 | `find(from, to, pattern)` | As above |
 | `write_code(addr, words)` | Change the game's instructions |

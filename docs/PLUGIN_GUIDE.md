@@ -233,8 +233,16 @@ A hooked function may change any register. The core keeps those that the origina
 patched in by another mod can count on them: all but the results, `$1`, `$4` to `$15`, `$24`, `$25` (the lower 64 bits) and
 `$f1` to `$f19`. That takes about 130 instructions per call. Up to eight arguments on the stack are carried over.
 
-Assembly that jumps somewhere else instead of returning can't get its registers back, so use `hook_jump` for it, here and in main
-RAM plugins. It is a plain jump: nothing is kept, and the stack is the caller's. `hook_native` was like that in version 1.0.0.
+Not kept are `HI` and `LO`, the result of the last float comparison, the float accumulator, and the upper 64 bits of the registers.
+If the code around the hooked function counts on one of them, save it yourself.
+
+Use `hook_jump` instead, here and in main RAM plugins, if your code
+
+- jumps somewhere else instead of returning: it can't get its registers back,
+- or reads its return address (`$ra`, `__builtin_return_address`) or its caller's stack: with `hook_native` it sees the core's.
+
+It is a plain jump: nothing is kept, and return address and stack are the caller's. `hook_native` was like that in version 1.0.0.
+Plugins with `hook_jump` work there too.
 
 If the plugin only installs EE code, return `MODULE_NO_RESIDENT_END`. The module is then unloaded
 and its IOP memory freed; the EE code stays.

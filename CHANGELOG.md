@@ -9,8 +9,10 @@
 - The console self-test shows the values it got when the hook check fails.
 - Hooks in EE code (`hook_native`, and `hook` in main RAM plugins) keep the registers that the original might have left alone. Two
   mods could disturb each other before: with Widescreen 1.1, the entries of Quick Travel+'s list were drawn on top of each other.
-  Finished plugins don't have to be built again.
-- New: `hook_jump`, for assembly that goes on elsewhere instead of returning. It keeps no registers, as `hook_native` did before.
+  Finished plugins don't have to be built again, with one exception: if a replacement reads its return address or its caller's stack,
+  it now has to be placed with `hook_jump`.
+- New: `hook_jump`, for assembly that goes on elsewhere instead of returning, or needs the return address or the caller's stack. It keeps
+  no registers, as `hook_native` did before. Plugins that use it also work with 1.0.0.
 - New folder `compiler`: compiles plugins on 64-bit Windows, Linux and WSL without installing anything. For mod managers, which can
   use this repository as a submodule.
 

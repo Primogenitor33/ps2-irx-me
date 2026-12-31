@@ -48,7 +48,8 @@ template <class R, class... A> void hook(u32 at, R (*function)(A...))
 	static volatile u32 unused;
 	hook(at, function, unused);
 }
-// For code that goes on elsewhere instead of returning, or needs the caller's stack: a plain jump that keeps no registers.
+// For code that goes on elsewhere instead of returning, or reads its return address or the caller's stack: a plain jump
+// that keeps no registers.
 // With hook(), the core keeps those that the game or another mod may count on.
 template <class R, class... A> void hook_jump(u32 at, R (*code)(A...), volatile u32 &original_slot)
 {
