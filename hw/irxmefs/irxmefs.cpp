@@ -10,7 +10,8 @@
  *
  * FAT32 and exFAT, MBR or no partition table, and the PS2's own hard
  * disk format: APA partitions with PFS. There the folder is looked for in every
- * PFS partition, the first one that has it is used. The folder given with
+ * PFS partition, the first one that has it is used. In a partition called mods
+ * or +mods, /mods/p3fes can also be just /p3fes. The folder given with
  * root= is read once and kept as a list of name hashes, so that looking for a
  * file that isn't there costs no disk access.
  *
@@ -152,6 +153,8 @@ static int mount(void)
 constexpr int MAX_PARTS = 65;            /* a main partition and what was added to it */
 static u32 parts[MAX_PARTS], apa_next;
 static u32 n_parts;
+static bool called_mods;                 /* the partition's name is mods or +mods */
+static int same(const char *a, const char *b, int n);
 
 /* The next partition with a PFS file system. Returns 0 at the end. */
 static int next_pfs(void)
@@ -164,6 +167,7 @@ static int next_pfs(void)
 		apa_next = u32at(b + 8) ? u32at(b + 8) : 0xFFFFFFFF;      /* the last one points to the first */
 		if (u16at(b + 72) != 0x0100 || (u16at(b + 74) & 1)) continue;
 		if (partition[0] && strncmp((char *)b + 16, partition, 32)) continue;
+		called_mods = same((char *)b + 16 + (b[16] == '+'), "mods", 4);
 		parts[0] = u32at(b + 64);
 		n_parts = u32at(b + 76) + 1;
 		if (n_parts > MAX_PARTS) continue;
@@ -374,10 +378,9 @@ static void check_chains(void)
 		if (!k) ents[i].contig = 1;
 	}
 }
-static int find_root(u32 *clus, u32 *contig, u32 *size)
+static int find_root(char *p, u32 *clus, u32 *contig, u32 *size)
 {
 	Dir d;
-	char *p = root;
 	int n, found;
 	*clus = root_clus; *contig = *size = 0;
 	while (*p) {
@@ -558,9 +561,15 @@ static int fs_start(void)
 	tidy_block_list();
 	for (i = 0; !real && i < 500; i++) DelayThread(10000);     /* the drive needs a moment */
 	if (!real) { printf("[irxmefs] no drive\n"); return -1; }
-	if (mount()) found = find_root(&clus, &contig, &size);
+	if (mount()) found = find_root(root, &clus, &contig, &size);
 	else {
-		for (n = 0; !found && next_pfs(); n++) found = find_root(&clus, &contig, &size);
+		char start[] = "/mods/";
+		for (i = 0; i < 6 && low((u8)root[i]) == start[i]; i++) ;
+		const bool in_mods = i == 6;
+		for (n = 0; !found && next_pfs(); n++) {
+			found = find_root(root, &clus, &contig, &size);
+			if (!found && in_mods && called_mods) found = find_root(root + 5, &clus, &contig, &size);
+		}
 		if (!n) { printf("[irxmefs] %s%d: no FAT32, exFAT or PS2 partition with 512-byte sectors\n", real->name, real->devNr); return -1; }
 	}
 	if (!found) { printf("[irxmefs] folder %s not found\n", root); return -1; }

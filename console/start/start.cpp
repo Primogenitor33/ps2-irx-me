@@ -382,12 +382,49 @@ enum Overlay { NO_FOLDER, THERE, MISSING, CREATED, FAILED };
 static bool in_folder(char *path, int room, const char *drive, const char *root, const char *name)
 {
 	if (strlen(drive) + strlen(root) + strlen(name) + 3 > (size_t)room) return false;
-	strcpy(path, drive); strcat(path, *root == '/' ? "" : "/"); strcat(path, root);
+	strcpy(path, drive);
+	for (const char *p = root; *p; ) {                         // step by step: the PS2's own format tells Mods from mods, irxmefs doesn't
+		const int n = strcspn(p, "/");
+		if (n) {
+			strcat(path, "/");
+			DIR *d = opendir(path);
+			bool found = false;
+			while (dirent *e = d && !found ? readdir(d) : nullptr) {
+				found = !strncasecmp(e->d_name, p, n) && !e->d_name[n];
+				if (found) strcat(path, e->d_name);
+			}
+			if (d) closedir(d);
+			if (!found) return false;
+		}
+		p += n + (p[n] == '/');
+	}
 	DIR *d = opendir(path);
 	if (!d) return false;
 	closedir(d);
 	strcat(path, "/"); strcat(path, name);
 	return true;
+}
+/* What is there instead, for the message if the folder of the mods is missing. */
+static char searched_in[700];
+static void remember(const char *name, const char *top)
+{
+	if (strlen(searched_in) + strlen(name) + 100 > sizeof(searched_in)) return;
+	strcat(searched_in, "\n   "); strcat(searched_in, name); strcat(searched_in, ": ");
+	DIR *d = top ? opendir(top) : nullptr;
+	if (!d) { strcat(searched_in, "can't be read"); return; }
+	int left = 55;
+	bool any = false;
+	while (dirent *e = readdir(d)) {
+		const int n = strlen(e->d_name) + 2;
+		if (e->d_name[0] == '.') continue;
+		if (n > left) { strcat(searched_in, any ? ", ..." : "..."); any = true; break; }
+		if (any) strcat(searched_in, ", ");
+		strcat(searched_in, e->d_name);
+		left -= n;
+		any = true;
+	}
+	if (!any) strcat(searched_in, "empty");
+	closedir(d);
 }
 static Overlay look_for_overlay(const char *drive, const char *root)
 {
@@ -402,6 +439,11 @@ static Overlay look_for_overlay(const char *drive, const char *root)
 	const int size = lseek(fd, 0, SEEK_END);
 	close(fd);
 	return header && size >= (int)irxme::vfs::SMALLEST ? THERE : MISSING;
+}
+/* A partition called mods or +mods can have the games' folders at its top too. The same as in irxmefs. */
+static const char *without_mods(const char *name, const char *root)
+{
+	return !strcasecmp(name + (*name == '+'), "mods") && !strncasecmp(root, "/mods/", 6) ? root + 5 : root;
 }
 static Overlay create_overlay(const char *drive, const char *root)
 {
@@ -431,6 +473,7 @@ static bool prepare_overlay(const char *drive, const char *root)
 		strcpy(top, ""); strncat(top, at, sizeof(top) - 2); strcat(top, "/");
 		if (DIR *d = opendir(top)) { searched = true; closedir(d); }
 		result = look_for_overlay(at, root);
+		if (result == NO_FOLDER && !strstr(searched_in, at)) if (DIR *d = opendir(top)) { closedir(d); remember(at, top); }
 		if (result == MISSING) result = create_overlay(at, root);
 		return result != NO_FOLDER;
 	};
@@ -442,12 +485,16 @@ static bool prepare_overlay(const char *drive, const char *root)
 			if (apa.type != 0x0100) return false;
 			static char name[40];
 			strcpy(name, "hdd0:"); strncat(name, apa.id, 32);
-			if (fileXioMount("pfs0:", name, FIO_MT_RDONLY) < 0) return false;
-			result = look_for_overlay("pfs0:", root);
+			const bool system = !strncmp(apa.id, "__", 2);         // these are on every disk
+			if (fileXioMount("pfs0:", name, FIO_MT_RDONLY) < 0) { if (!system) remember(name + 5, nullptr); return false; }
+			const char *folder = root;
+			result = look_for_overlay("pfs0:", folder);
+			if (result == NO_FOLDER) result = look_for_overlay("pfs0:", folder = without_mods(name + 5, root));
+			if (result == NO_FOLDER && !system) remember(name + 5, "pfs0:/");
 			fileXioUmount("pfs0:");
 			if (result == MISSING) {
 				result = FAILED;
-				if (fileXioMount("pfs0:", name, FIO_MT_RDWR) >= 0) { result = create_overlay("pfs0:", root); fileXioUmount("pfs0:"); }
+				if (fileXioMount("pfs0:", name, FIO_MT_RDWR) >= 0) { result = create_overlay("pfs0:", folder); fileXioUmount("pfs0:"); }
 			}
 			return result != NO_FOLDER;
 		});
@@ -804,7 +851,15 @@ int main(int argc, char **argv)
 		const char *mods_drive = !strcasecmp(g.mods, "hdd") ? "ata" : g.mods;
 		const bool test = !strcasecmp(g.screen, "test"), log = !strcasecmp(g.screen, "log"), other = !disc && strcasecmp(game_drive, mods_drive);
 		if (test) strcpy(strrchr(const_cast<char *>(root), '/') + 1, "irxme-test");
-		if (!prepare_overlay(g.mods, root)) stop("There are no mods for this game. This folder is missing on the drive:", root);
+		if (!prepare_overlay(g.mods, root)) {
+			static char what[120], detail[1100];
+			const char *name = g.mods;
+			for (auto &c : mods_from) if (!strcasecmp(c.name, g.mods)) name = c.shown;
+			strcpy(what, "There are no mods for this game. This folder is missing on: "); strncat(what, name, 40);
+			strcpy(detail, ""); strncat(detail, root, 300);
+			if (searched_in[0]) { strcat(detail, "\n\n   What is there instead:"); strcat(detail, searched_in); }
+			stop(what, detail);
+		}
 		find_folder();                                         // our drive may have another number now
 		if (!file_has(folder, "config/irxme-", g.id, ".toml")) stop("The files for this game are missing in the folder neutrino:", g.title);
 		strcpy(toml, "name = \"PS2-IRX-ME\"\ndepends = [\"irxme-"); strcat(toml, g.id); strcat(toml, disc ? "-disc\"" : "\"");

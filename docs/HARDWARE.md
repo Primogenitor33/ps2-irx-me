@@ -98,8 +98,98 @@ To use another folder than `/mods/p3fes`, change `root=` in `config/irxme-p3fes.
 - **The game** is installed the usual way, for example with hdl-dump or OPL's PC tools. After `hdl:` comes its title exactly
   as it was installed, or the name of its partition, such as `PP.SLUS-21621..PERSONA_3_FES`.
 - **The mods** go into the folder `mods/p3fes` of any normal (PFS) partition, such as `+OPL` or `__common`. wLaunchELF can copy
-  them there from a USB drive, and pfsshell from a PC. The first partition that has the folder is used.
+  them there from a USB drive, and pfsshell [from a PC](#a-partition-for-the-mods-from-a-pc). The first partition that has the folder is used.
+  In a partition called `mods` or `+mods`, in capitals or not, `p3fes` can also be at the top, without the folder `mods`.
 - Neutrino itself can stay on a USB drive or memory card.
+
+### A partition for the mods, from a PC
+
+The disk has to be connected to the PC, and it needs the PS2's format already: a disk that OPL, wLaunchELF or hdl-dump works with has it.
+If there is a `+OPL` partition with some space left, you don't need another one. Copy the mods there.
+
+[pfsshell](https://github.com/ps2homebrew/pfsshell/releases) makes the partition, on Linux and on Windows with the same commands.
+**Look twice at which disk you choose.** pfsshell writes to any disk you name, also to the one with your system. Never use
+`initialize`: it erases the whole disk.
+
+**1. Find the disk and start pfsshell**
+
+Linux:
+
+```bash
+lsblk -d -o NAME,SIZE,MODEL            # for example sdb
+chmod +x pfsshell
+sudo ./pfsshell
+```
+
+Windows, in PowerShell as administrator. If Windows offers to initialize or format the disk, say no:
+
+```powershell
+Get-Disk | Select-Object Number, FriendlyName, Size      # for example 2
+.\pfsshell.exe
+```
+
+**2. Make the partition**
+
+Type this in pfsshell. The first line is `device /dev/sdb` on Linux and `device \\.\PhysicalDrive2` on Windows, with the name or number of your disk:
+
+```
+device /dev/sdb
+ls
+mkpart +MODS 1G PFS
+```
+
+`ls` has to show the PS2's partitions, such as `__system` and `__common`. If it doesn't, this is the wrong disk or it has another format: stop here
+with `exit`. `mkpart` also formats the new partition. 512M is enough for most mods. With another name than `+MODS`, the partition
+needs a folder `mods`, and `p3fes` goes in there.
+
+**3. Copy the mods**
+
+`put` copies one file at a time, from the folder where pfsshell was started or the one chosen with `lcd`, on Windows for example
+`lcd "C:\my mods\p3fes\irxme\p3fes"`. Names with spaces need the quotation marks. This is enough for a few plugins:
+
+```
+mount +MODS
+mkdir p3fes
+cd p3fes
+mkdir irxme
+cd irxme
+mkdir p3fes
+cd p3fes
+lcd /home/me/mods/p3fes/irxme/p3fes
+put hostfs.irx
+put plugins.txt
+umount
+exit
+```
+
+To replace a file, delete it with `rm` first. If the new one is shorter, the end of the old one would stay otherwise.
+
+For whole folders, `pfsfuse` from the same page shows the partition as a normal folder or drive. Close pfsshell before.
+
+Linux. It needs version 2 of the FUSE library, on Ubuntu the package `libfuse2t64` (`libfuse2` before 24.04):
+
+```bash
+chmod +x pfsfuse
+mkdir ps2
+sudo ./pfsfuse --partition=+MODS /dev/sdb ps2
+sudo cp -r mods/p3fes ps2/
+sudo umount ps2
+```
+
+Windows, with [Dokany](https://github.com/dokan-dev/dokany/wiki/Installation) installed, as administrator. `M` is a free drive letter:
+
+```powershell
+.\pfsfuse.exe --partition=+MODS \\.\PhysicalDrive2 M -o volname=MODS
+```
+
+Copy the folder `p3fes` out of `mods` to `M:` in the Explorer. Then, in a second window: `dokanctl.exe /u M`. It is in Dokany's folder.
+
+Without `pfsfuse`, copy `p3fes` to a USB drive and let wLaunchELF on the PS2 paste it into `hdd0:/+MODS/`.
+
+**4. On the PS2**
+
+Choose "Hard disk" for the mods in the launcher. It finds the partition by the folder `p3fes` (or `rac1`), and makes `overlay.vfs` there. If it doesn't find it,
+it shows what is in each partition instead.
 
 ## Writing files
 

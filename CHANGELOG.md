@@ -8,6 +8,9 @@
 - Console: the list of loaded mods stays on the TV for 15 seconds instead of 5.
 - The launcher also makes `overlay.vfs` on an exFAT or FAT32 hard disk, on MX4SIO and on iLink. "Hard disk" for the mods works with
   these formats too.
+- Mods on the PS2's hard disk: in a partition called `mods` or `+mods`, the game's folder can be at the top, as `p3fes`. Capitals don't
+  matter in any of these names. If the folder is missing, the launcher shows what it found instead.
+- New in the documentation: how to make a partition for mods from a PC, on Linux and Windows.
 - The console self-test shows the values it got when the hook check fails.
 - Hooks in EE code (`hook_native`, and `hook` in main RAM plugins) keep the registers that the original might have left alone. Two
   mods could disturb each other before: with Widescreen 1.1, the entries of Quick Travel+'s list were drawn on top of each other.
