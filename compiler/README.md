@@ -29,7 +29,8 @@ How it is updated: [Toolchain](../docs/TOOLCHAIN.md#the-small-compiler).
 ## Licences and source
 
 PS2-IRX-ME is under the MIT licence. The compiler in it is a part of [ps2dev](https://github.com/ps2dev/ps2dev), with unchanged
-programs. The licences apply to these programs, not to the plugins they compile. Texts are in `licenses` and `windows/licenses`.
+programs. The licences apply to these programs, not to the plugins they compile. [LICENSE](LICENSE) lists which
+one applies to what. Texts are in `licenses` and `windows/licenses`.
 
 | Part | Licence | Source |
 |---|---|---|

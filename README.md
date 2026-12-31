@@ -82,6 +82,7 @@ versions are welcome.
 ## License
 
 [MIT](LICENSE). The console package contains Neutrino, under the Academic Free License 3.0; both are in its `neutrino/licences`.
+The folder `compiler` contains GCC, Binutils and other programs under their own licences, see [compiler/LICENSE](compiler/LICENSE).
 
 This repository contains no game data. You need your own copy of the game. Not
 affiliated with Sony or any game publisher.

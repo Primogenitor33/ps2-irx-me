@@ -1,0 +1,22 @@
+This folder contains programs by several authors, each under its own licence. The licences apply to these programs, not to
+the plugins that are compiled with them. Texts: licenses/ and windows/licenses/. Source code: see the table in README.md.
+
+  irxme, irxme.exe             MIT, see ../LICENSE
+    contains parts of          GCC's libstdc++: GPL 3 with the GCC runtime exception
+                               linux: glibc, LGPL 2.1 or later (irxme's source is in ../tools, to link it again)
+                               windows: MinGW-w64 runtime, see licenses/MinGW-w64.txt
+  GCC: g++, gcc, cc1plus,      GPL 3 or later; libgcc and GCC's headers with the GCC runtime exception
+    collect2, liblto_plugin
+  Binutils: as, ld, strip      GPL 3 or later
+  PS2SDK: headers, iopfixup    AFL 2.0, see licenses/PS2SDK.txt
+  Newlib: ee/*/include         BSD and similar, in the headers themselves
+  GMP, MPFR, MPC               LGPL 3 or later (GMP also GPL 2 or later)
+
+In windows/lib also:
+  isl                          MIT, see licenses/isl.txt
+  libiconv                     LGPL 2.1 or later
+  libwinpthread                MIT and BSD
+  zstd                         BSD or GPL 2
+  libgcc                       GPL 3 or later with the GCC runtime exception
+
+PS2-IRX-ME made no changes to these programs, apart from its own irxme.

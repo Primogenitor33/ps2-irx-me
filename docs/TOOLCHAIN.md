@@ -147,4 +147,4 @@ history, with about 90 MB.
   `gmp`, `isl`, `libgcc`, `libiconv`, `libwinpthread`, `mpc`, `mpfr`, `zstd`.
 
 Both must have the same GCC version, then they make the same plugins, byte for byte. Update the versions and links in
-`compiler/README.md` too.
+`compiler/README.md` too, and the texts in `compiler/licenses`.
