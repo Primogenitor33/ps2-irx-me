@@ -10,6 +10,8 @@
   these formats too.
 - Mods on the PS2's hard disk: in a partition called `mods` or `+mods`, the game's folder can be at the top, as `p3fes`. Capitals don't
   matter in any of these names. If the folder is missing, the launcher shows what it found instead.
+- With many files on the PS2's own hard disk, the list of files is made much faster. A slow disk could take so long that all mods were switched off.
+- If the game goes on without mods, the loader no longer tries to load them into the running game.
 - The launcher stops its drivers and the USB controller before it goes back to the PS2 menu. Opening it again from there could hang.
 - New in the documentation: how to make a partition for mods from a PC, on Linux and Windows.
 - The console self-test shows the values it got when the hook check fails.

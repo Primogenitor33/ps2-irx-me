@@ -674,6 +674,7 @@ static void load_plugins(void *arg)
 		say("[irxme] cannot open " ROOT "plugins.txt" "\n");
 	list[n > 0 ? n : 0] = 0;
 	for (p = list; *p; p = e) {
+		if (mbox.dead) ExitDeleteThread();       // the game didn't wait any longer: it needs the memory now
 		while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
 		for (e = p; *e && *e != '\n'; e++) ;
 		if (*e) *e++ = 0;

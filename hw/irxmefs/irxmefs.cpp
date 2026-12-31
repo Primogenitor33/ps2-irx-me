@@ -40,6 +40,7 @@ constexpr int MAX_FILES = 1024, MAX_OPEN = 8, MAX_DEPTH = 8;
 constexpr u32 CHUNK = 32;            // sectors per transfer, so the game gets its turn
 
 struct Ent { u32 hash, clus, size, contig; };
+constexpr u32 UNKNOWN = 0xFFFFFFFF;  // a size that hasn't been looked up yet, see size_of()
 static Ent *ents;
 static int n_ents, clash, state;     /* state: 0 not read yet, 1 ready, -1 failed */
 static char root[128] = "/", drive_name[8], partition[33];   /* the last two: any, unless given */
@@ -234,10 +235,10 @@ static u32 hash_path(const char *p)
 }
 
 /* ---- directories ---------------------------------------------------------- */
-struct Dir { u32 clus, lba, left, contig, pos, size; };
+struct Dir { u32 clus, lba, left, contig, pos, size, zone; };
 static void dir_open(Dir *d, u32 clus, u32 contig, u32 size)
 {
-	d->clus = clus; d->lba = clus_lba(clus); d->left = spc; d->contig = contig; d->pos = 0;
+	d->clus = clus; d->lba = clus_lba(clus); d->left = spc; d->contig = contig; d->pos = 0; d->zone = UNKNOWN;
 	d->size = pfs ? pfs_size(clus) : contig ? size : 0xFFFFFFFF;
 }
 static u8 *dir_next(Dir *d)
@@ -263,11 +264,12 @@ static u8 *dir_next(Dir *d)
 struct Item { char name[256]; u32 clus, size, contig, filled; int is_dir; };
 static int pfs_item(Dir *d, Item *it)
 {
-	u32 lba, run, length, inode, sub, n;
+	u32 run, length, inode, sub, n;
 	u8 *b;
 	while (d->pos < d->size) {
-		lba = pfs_zone(d->clus, (d->pos >> 9) / spc, &run);
-		b = lba ? cached(lba + (d->pos >> 9) % spc) : 0;
+		n = (d->pos >> 9) / spc;
+		if (n != d->zone) { d->lba = pfs_zone(d->clus, n, &run); d->zone = n; }      /* reads another sector: not for every name */
+		b = d->lba ? cached(d->lba + (d->pos >> 9) % spc) : 0;
 		if (!b) return 0;
 		b += d->pos & 511;
 		inode = u32at(b); sub = b[4]; n = b[5]; length = u16at(b + 6);
@@ -281,7 +283,7 @@ static int pfs_item(Dir *d, Item *it)
 		if (!it->is_dir && length >> 12 != 2) continue;       /* a link or the like */
 		it->clus = parts[sub] + inode * spc;
 		it->contig = 0;
-		it->size = it->is_dir ? 0 : pfs_size(it->clus);
+		it->size = it->is_dir ? 0 : UNKNOWN;
 		return 1;
 	}
 	return 0;
@@ -475,6 +477,13 @@ static Ent *below(const char *name)
 	for (int i = 0; i < n_ents; i++) if (ents[i].hash == h) return &ents[i];
 	return 0;
 }
+/* PFS keeps a file's size next to the file. Looking there for all of them took a hard disk so long with 1000 files
+ * that the game went on without mods, so it's done when a file is opened. */
+static u32 size_of(Ent *e)
+{
+	if (e->size == UNKNOWN && pfs) e->size = pfs_size(e->clus);
+	return e->size;
+}
 static void open_overlay(void)
 {
 	int st;
@@ -497,6 +506,7 @@ static void start_overlay(void)
 	int st;
 	if (!e) return;
 	drive.at.e = e;
+	size_of(e);
 	while (sec < e->size / 512 && (n = place(&drive.at, sec, CHUNK, &lba))) sec += n;
 	if (half_empty || sec < e->size / 512) { printf("[irxmefs] %s was not copied completely, nothing can be written\n", overlay_name); return; }
 	open_overlay();
@@ -596,6 +606,7 @@ static int open_file(const char *name, int flags, Fd *f)
 	int r;
 	if (file && file->flags & irxme::vfs::HIDDEN) file = 0;
 	if (e && e == drive.at.e) return -13;
+	if (e) size_of(e);
 	*f = {};
 	f->e = e; f->file = file;
 	if (!(flags & 2)) return flags & (O_CREAT | O_TRUNC) ? -22 : file || e ? 0 : -2;
