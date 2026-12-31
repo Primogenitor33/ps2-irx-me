@@ -251,6 +251,7 @@ On an SCPH-50001:
 | Ratchet & Clank from its disc, mods on USB | The self-test, replaced files, and a plugin in main RAM |
 | Ratchet & Clank from its disc, mods on the internal hard disk (APA) | The same, writing files, and 37 minutes on three planets |
 | Persona 3 FES installed on the internal hard disk, mods there too (APA) | The self-test, 5 starts with 15 mods, a replaced file, and 15 minutes with two battles |
+| Ratchet & Clank from its disc right after switching on | 3 times, started by a command over the network |
 | Back to the PS2 menu and into the launcher again | 3 times, started by a command over the network |
 
 In PCSX2 with emulated drives, which are more forgiving than real ones, so far: finding such an ISO on a

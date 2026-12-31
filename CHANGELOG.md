@@ -1,38 +1,50 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
-- Console: an ISO can have any name, on every drive. The launcher finds it by the game's program, such as `SLUS_216.21`, and also
-  looks into the folders `DVD` and `CD`. `p3fes.iso` and `rac1.iso` still work.
-- The launcher stops and names the folder if a game has no mods folder. Before, only `cannot open host:...` showed up later.
-- Console: the list of loaded mods stays on the TV for 15 seconds instead of 5.
+Plugins built for 1.0.0 keep working, with one rare exception, see "Plugins". On a real PS2, replace the launcher and the
+`neutrino` folder together.
+
+**Real consoles**
+
+- An ISO can have any name, on every drive. The launcher finds it by the game's program, such as `SLUS_216.21`, and also looks into
+  the folders `DVD` and `CD`. `p3fes.iso` and `rac1.iso` still work.
+- Mods on the PS2's own hard disk: in a partition called `mods` or `+mods`, the game's folder can be at the top, as `p3fes`. Capitals
+  don't matter in any of these names. New in the documentation: how to make such a partition from a PC, on Linux and Windows. See
+  [The PS2's own hard disk](docs/HARDWARE.md#the-ps2s-own-hard-disk-apa).
+- With many files on that hard disk, the list of files is made much faster. A slow disk could take so long that all mods were
+  switched off.
 - The launcher also makes `overlay.vfs` on an exFAT or FAT32 hard disk, on MX4SIO and on iLink. "Hard disk" for the mods works with
   these formats too.
-- Mods on the PS2's hard disk: in a partition called `mods` or `+mods`, the game's folder can be at the top, as `p3fes`. Capitals don't
-  matter in any of these names. If the folder is missing, the launcher shows what it found instead.
-- With many files on the PS2's own hard disk, the list of files is made much faster. A slow disk could take so long that all mods were switched off.
-- If the game goes on without mods, the loader no longer tries to load them into the running game.
-- Console: the loader and mods could read old values from the IOP's data cache instead of what the game's side had just written.
-  PCSX2 doesn't have this cache.
-- The launcher stops its drivers and the USB controller before it goes back to the PS2 menu. Opening it again from there could hang.
+- If a game's mods folder is missing, the launcher stops, names it and shows what it found instead. Before, only
+  `cannot open host:...` showed up later.
 - A game from disc: the launcher waits until the drive has recognised the disc. Shortly after switching on, Neutrino could stop with
   "Unable to open SYSTEM.CNF from disk".
+- The launcher stops its drivers and the USB controller before it goes back to the PS2 menu. Opening it again from there could hang.
+- The loader and mods could read old values from the IOP's data cache instead of what the game's side had just written. PCSX2 doesn't
+  have this cache.
+- The list of loaded mods stays on the TV for 15 seconds instead of 5. The self-test shows the values it got when the hook check fails.
+
+**Games**
+
+- Ratchet & Clank could freeze when a frame took too long, for example while a plugin copied a lot of memory at once. The game keeps
+  other data in the stack pointer while it draws, and its registers were lost if the core interrupted it there. The core now waits
+  for the next frame then.
+- Ratchet & Clank: `on_frame` and `IRXME_EVERY_FRAME` did nothing after "Load Game" on the first title screen, because the game turns
+  the vertical blank interrupt off after a movie.
 - Ratchet & Clank: `bolts_collected` is one counter per level, and `level` is new.
-- Ratchet & Clank: `on_frame` and `IRXME_EVERY_FRAME` did nothing after "Load Game" on the first title screen, because the game turns the
-  vertical blank interrupt off after a movie.
-- New in the documentation: how to make a partition for mods from a PC, on Linux and Windows.
-- The console self-test shows the values it got when the hook check fails.
+
+**Plugins**
+
 - Hooks in EE code (`hook_native`, and `hook` in main RAM plugins) keep the registers that the original might have left alone. Two
   mods could disturb each other before: with Widescreen 1.1, the entries of Quick Travel+'s list were drawn on top of each other.
   Finished plugins don't have to be built again, with one exception: if a replacement reads its return address or its caller's stack,
   it now has to be placed with `hook_jump`.
-- Ratchet & Clank could freeze when a frame took too long, for example while a plugin copied a lot of memory at once. The game keeps
-  other data in the stack pointer while it draws, and its registers were lost if the core interrupted it there. The core now waits
-  for the next frame then.
-- New: `hook_jump`, for assembly that goes on elsewhere instead of returning, or needs the return address or the caller's stack. It keeps
-  no registers, as `hook_native` did before. Plugins that use it also work with 1.0.0.
+- New: `hook_jump`, for assembly that goes on elsewhere instead of returning, or needs the return address or the caller's stack. It
+  keeps no registers, as `hook_native` did before. Plugins that use it also work with 1.0.0.
 - New folder `compiler`: compiles plugins on 64-bit Windows, Linux and WSL without installing anything. For mod managers, which can
   use this repository as a submodule.
+- If the game goes on without mods, the loader no longer tries to load them into the running game.
 
 ## 1.0.0
 
