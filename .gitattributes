@@ -1,0 +1,4 @@
+# Sources have the same line endings everywhere, the compilers stay as they are.
+* text=auto eol=lf
+compiler/linux/** -text
+compiler/windows/** -text

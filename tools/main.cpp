@@ -9,7 +9,13 @@
 #endif
 
 static fs::path executable;
-fs::path root() { return executable.parent_path(); }
+// The ones in compiler/linux and compiler/windows have the PS2 compiler next to them.
+static bool has_compiler() { return fs::exists(executable.parent_path() / "ps2sdk"); }
+fs::path root()
+{
+	const fs::path here = executable.parent_path();
+	return has_compiler() ? here.parent_path().parent_path() : here;
+}
 
 const Entry &find_game(std::string_view id)
 {
@@ -26,44 +32,48 @@ static std::vector<const Entry *> chosen(std::span<const std::string> a)
 	return v;
 }
 
+// Everything this program is made from.
+std::vector<fs::path> own_sources()
+{
+	std::vector<fs::path> v{ root() / "games/games.cpp", root() / "test/stand_ins.hpp" };
+	auto look = [&](const fs::path &folder) {
+		if (!fs::exists(folder)) return;
+		for (auto &f : fs::recursive_directory_iterator(folder))
+			if (auto x = f.path().extension(); f.is_regular_file() && (x == ".cpp" || x == ".hpp")) v.push_back(f.path());
+	};
+	look(root() / "tools");
+	look(root() / "include/irxme");
+	for (auto &d : fs::directory_iterator(root() / "games")) if (d.is_directory()) {
+		v.push_back(d.path() / "game.hpp");
+		look(d.path() / "test");
+	}
+	std::ranges::sort(v);
+	return v;
+}
+std::vector<std::string> build_command(const std::string &compiler, const fs::path &out)
+{
+	std::vector<std::string> c{ compiler, "-std=c++23", "-O2", "-I" + (root() / "include").string(), "-I" + (root() / "games").string(), "-o", out.string() };
+	for (auto &f : own_sources())
+		if (f.extension() == ".cpp" && (f.parent_path() == root() / "tools" || f == root() / "games/games.cpp")) c.push_back(f.string());
+	return c;
+}
 static void rebuild_if_outdated([[maybe_unused]] char **argv)
 {
-#ifndef _WIN32                                             // there, only the package of "irxme compiler" is supported
-	auto built = fs::last_write_time(executable);
-	std::vector<std::string> sources;
-	bool outdated = false;
-	auto look = [&](const fs::path &folder, bool compile) {
-		for (auto &f : fs::recursive_directory_iterator(folder)) {
-			auto x = f.path().extension();
-			if (!f.is_regular_file() || (x != ".cpp" && x != ".hpp")) continue;
-			outdated |= f.last_write_time() > built;
-			if (compile && x == ".cpp") sources.push_back(f.path().string());
-		}
-	};
-	look(root() / "tools", true);
-	look(root() / "include/irxme", false);
-	for (auto &d : fs::directory_iterator(root() / "games")) if (d.is_directory()) {
-		outdated |= fs::last_write_time(d.path() / "game.hpp") > built;
-		look(d.path() / "test", false);
-	}
-	outdated |= fs::last_write_time(root() / "games/games.cpp") > built || fs::last_write_time(root() / "test/stand_ins.hpp") > built;
+#ifndef _WIN32                                             // there, only the one in compiler/windows is supported
+	const auto built = fs::last_write_time(executable);
+	const bool outdated = std::ranges::any_of(own_sources(), [&](auto &f) { return fs::last_write_time(f) > built; });
 	if (!outdated || std::getenv("IRXME_REBUILT")) return;
 	say("irxme: rebuilding myself...");
-	const char *compiler = std::getenv("CXX");
-	std::vector<std::string> c{ compiler ? compiler : "g++", "-std=c++23", "-O2", "-I" + (root() / "include").string(), "-I" + (root() / "games").string(), "-o", executable.string() + ".new" };
-	c.insert(c.end(), sources.begin(), sources.end());
-	c.push_back((root() / "games/games.cpp").string());
-	run(c);
+	run(build_command(environment("CXX").value_or("g++"), executable.string() + ".new"));
 	fs::rename(executable.string() + ".new", executable);
 	setenv("IRXME_REBUILT", "1", 1);
 	execv(executable.c_str(), argv);
 #endif
 }
 
-// The package of "irxme compiler" brings its own.
 static void use_own_compiler()
 {
-	const fs::path c = root() / "compiler";
+	const fs::path c = executable.parent_path();
 #ifdef _WIN32
 	const char separator = ';';                             // Windows looks for DLLs in PATH, too
 #else
@@ -144,7 +154,7 @@ static int command(const std::vector<std::string> &a)
 	else if (what == "disc") return disc_command(rest);
 	else if (what == "vfs") return vfs_command(rest);
 	else if (what == "stand-in" && a.size() == 2) build_stand_in(find_game(a[1]));
-	else if (what == "release") { if (int r = command({ "test" })) return r; release(); }
+	else if (what == "release") { check_compiler(); if (int r = command({ "test" })) return r; release(); }
 	else if (what == "console") {
 		auto neutrino = option("--neutrino");
 		if (!neutrino) fail("irxme console --neutrino FOLDER [--mods FOLDER] [--test]");
@@ -154,7 +164,7 @@ static int command(const std::vector<std::string> &a)
 		std::optional<fs::path> windows, dlls;
 		if (auto o = option("--windows")) windows = fs::absolute(*o);
 		if (auto o = option("--dlls")) dlls = fs::absolute(*o);
-		make_compiler(version_text(), windows, dlls);
+		make_compiler(std::ranges::contains(a, "--linux"), windows, dlls);
 	}
 	else if (what == "clean") { for (auto d : { "build", "dist", "release" }) fs::remove_all(root() / d); }
 	else {
@@ -166,7 +176,7 @@ static int command(const std::vector<std::string> &a)
 		    "irxme vfs ...                            the file a real console writes into\n"
 		    "irxme stand-in GAME                      test programs for PCSX2\n"
 		    "irxme console --neutrino FOLDER [--mods FOLDER] [--test]  the package for a real console\n"
-		    "irxme compiler [--windows PS2DEV --dlls FOLDER]  a small package that only compiles plugins, for mod managers\n"
+		    "irxme compiler [--linux] [--windows PS2DEV --dlls FOLDER]  update compiler/, for mod managers\n"
 		    "irxme release                            test everything, then write the download for PCSX2 into release/\n"
 		    "irxme clean");
 		return what.empty() ? 0 : 2;
@@ -178,9 +188,9 @@ int main(int argc, char **argv)
 {
 	try {
 		executable = own_program(argv[0]);
-		if (!fs::exists(root() / "include/irxme.hpp")) fail("keep the irxme program in the repository's main folder");
+		if (!fs::exists(root() / "include/irxme.hpp")) fail("keep the irxme program where it is in the repository");
 		const std::vector<std::string> a = arguments(argc, argv);
-		if (!fs::exists(root() / "compiler")) { rebuild_if_outdated(argv); return command(a); }
+		if (!has_compiler()) { rebuild_if_outdated(argv); return command(a); }
 		use_own_compiler();
 		if (a.size() >= 2 && a[0] == "plugin") return command(a);
 		say("irxme plugin FOLDER [--game GAME] [--out FOLDER]  build one plugin");

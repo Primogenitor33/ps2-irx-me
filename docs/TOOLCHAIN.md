@@ -121,18 +121,30 @@ You compile `irxme` by hand only once. It rebuilds itself when its own source ch
 The `latest` archives change over time. If a new one breaks the build, note the output
 of the three commands above in your bug report.
 
-## The small compiler packages
+## The small compiler
 
-`./irxme compiler` packs what compiling plugins needs, for programs such as mod managers. The one for Windows is made on
-Linux too, and needs three more things:
+[`compiler/`](../compiler) has what compiling plugins needs, ready to run on 64-bit Windows and Linux, for programs such as mod
+managers. It uses the headers of this repository, so those are always up to date. Its two `irxme` programs are not: after a
+change to the build tool, run
 
-- Ubuntu's `g++-mingw-w64-x86-64-posix` and `zip`
-- `ps2dev-windows-latest.tar.gz` from [ps2dev](https://github.com/ps2dev/ps2dev/releases), unpacked
-- the DLLs it is missing, from [MSYS2's mingw32 packages](https://repo.msys2.org/mingw/mingw32/), unpacked into one folder: `gmp`, `isl`,
-  `libgcc`, `libiconv`, `libwinpthread`, `mpc`, `mpfr`, `zstd`
-
-```
-./irxme compiler --windows PS2DEV --dlls FOLDER/mingw32
+```bash
+./irxme compiler
 ```
 
-Both give the same plugins, byte for byte, if both PS2DEV downloads have the same GCC version.
+and commit `compiler/`. `irxme release` and the build on GitHub stop if that was forgotten. It has to run on Linux or WSL, with Ubuntu's
+`g++-mingw-w64-x86-64-posix` for the Windows program.
+
+The PS2 compiler in it only has to be replaced when ps2dev has a new one that is needed: every version stays in the repository's
+history, with about 90 MB.
+
+```bash
+./irxme compiler --linux --windows PS2DEV --dlls FOLDER/mingw32
+```
+
+- `--linux` takes the one from `$PS2DEV`.
+- `--windows` takes `ps2dev-windows-latest.tar.gz` from [ps2dev](https://github.com/ps2dev/ps2dev/releases), unpacked.
+- `--dlls` takes the DLLs which that one lacks, from [MSYS2's mingw32 packages](https://repo.msys2.org/mingw/mingw32/), unpacked into one folder:
+  `gmp`, `isl`, `libgcc`, `libiconv`, `libwinpthread`, `mpc`, `mpfr`, `zstd`.
+
+Both must have the same GCC version, then they make the same plugins, byte for byte. Update the versions and links in
+`compiler/README.md` too.

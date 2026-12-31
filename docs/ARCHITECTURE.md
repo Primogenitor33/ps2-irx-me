@@ -97,8 +97,8 @@ disappears because the IOP was reset.
 - It corrects the compiler's stack frames in EE code to multiples of 16 (`tools/build.cpp`).
 - It turns the loader into a pnach and into codes for Neutrino (`tools/patches.cpp`).
 - It contains the simulator and the tests.
-- It packs itself with the needed part of the compilers, for programs that build plugins
-  ([small compiler packages](TOOLCHAIN.md#the-small-compiler-packages)).
+- It fills `compiler/`, itself with the needed part of the compilers, for programs that build plugins
+  ([the small compiler](TOOLCHAIN.md#the-small-compiler)).
 
 Assembly is left only where C++ can't express something: register saving, stack switching and
 kernel mode. It is inside the `.cpp` files.

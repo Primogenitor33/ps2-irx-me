@@ -37,7 +37,7 @@ explains how.
 ## Guides
 
 - **Players:** [Install and troubleshoot](docs/INSTALL.md) · [Real console](docs/HARDWARE.md)
-- **Modders:** [Set up the toolchain](docs/TOOLCHAIN.md) ([small package](docs/TOOLCHAIN.md#the-small-compiler-packages) for mod managers) · [Write a plugin](docs/PLUGIN_GUIDE.md) ·
+- **Modders:** [Set up the toolchain](docs/TOOLCHAIN.md) ([ready to run](compiler), for mod managers) · [Write a plugin](docs/PLUGIN_GUIDE.md) ·
   [API reference](docs/API.md) · [Port a pnach](docs/PORTING_PNACH.md) ·
   [Add a game](docs/ADDING_A_GAME.md)
 - **Contributors:** [How it works](docs/ARCHITECTURE.md) · [Testing and releases](docs/TESTING.md) ·

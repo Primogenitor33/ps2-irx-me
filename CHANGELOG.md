@@ -10,8 +10,8 @@
   mods could disturb each other before: with Widescreen 1.1, the entries of Quick Travel+'s list were drawn on top of each other.
   Finished plugins don't have to be built again.
 - New: `hook_jump`, for assembly that goes on elsewhere instead of returning. It keeps no registers, as `hook_native` did before.
-- `irxme compiler` makes a small package that only compiles plugins, for mod managers: nothing to install, 17 MB for 64-bit
-  Linux and WSL, 48 MB for 64-bit Windows.
+- New folder `compiler`: compiles plugins on 64-bit Windows, Linux and WSL without installing anything. For mod managers, which can
+  use this repository as a submodule.
 
 ## 1.0.0
 
