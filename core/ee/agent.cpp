@@ -58,10 +58,10 @@ u32 free_slot, slot_misses;                  // used from the assembly below
 asm(".section .header, \"aw\"\n .globl header\n header: .word %0, agent_entry, 0, %1\n .text" :: "i"(MAGIC), "i"(PROTOCOL));
 
 // The hook table: a list of parts. The first one is ours, the others are added on demand.
-struct Part { Desc *hooks; Part *next; };
+struct Part { Desc *hooks; Part *next; const u8 *slots, *end; };
 static Desc first_hooks[HOOKS_PER_PART] __attribute__((aligned(64)));
-static Part first_part{ first_hooks, nullptr };
 static u8 slots[FIRST_SLOTS][SLOT_SIZE] __attribute__((aligned(16)));
+static Part first_part{ first_hooks, nullptr, slots[0], slots[FIRST_SLOTS] };
 static Desc *hook_at(u32 id)
 {
 	Part *p = &first_part;
@@ -83,7 +83,7 @@ static inline u32 clock()
 
 // ---- system calls -----------------------------------------------------------
 enum Syscall { AddIntcHandler = 0x10, EnableIntc = 0x14, CreateThread = 0x20, StartThread = 0x22,
-	CreateSema = 0x40, iSignalSema = -0x43, WaitSema = 0x44, FlushCache = 0x64 };
+	iGetThreadId = -0x2f, iReferThreadStatus = -0x31, CreateSema = 0x40, iSignalSema = -0x43, WaitSema = 0x44, FlushCache = 0x64 };
 static inline int kernel(Syscall number, u32 a = 0, u32 b = 0, u32 c = 0)
 {
 	register int v1 asm("$3") = number;
@@ -322,6 +322,8 @@ static int do_grow(u32 at, u32 n)
 	if ((at & 15) || !ee_ok(at, more + n * SLOT_SIZE - at)) return ERR_ARG;
 	for (i = at; i < more; i += 4) *(volatile u32 *)i = 0;
 	part->hooks = (Desc *)table;
+	part->slots = (const u8 *)more;
+	part->end = part->slots + n * SLOT_SIZE;
 	while (last->next) last = last->next;
 	last->next = part;
 	st = irq_off();
@@ -601,9 +603,37 @@ extern "C" void hook_dispatch(Frame *f)
 }
 
 /* ---- agent thread ------------------------------------------------------ */
+/* Waking the agent makes the kernel save the interrupted thread's registers below its $sp. Some games keep other data in $sp
+ * while they draw (Ratchet & Clank), and are still drawing when a frame took too long: their registers would be lost.
+ * So the agent has to wait for the next frame then. */
+static u32 saved_sp;                         /* where the kernel keeps $sp of what an interrupt stopped, 0 = unknown */
+static bool own_stacks;                      /* this game has stacks that the kernel doesn't know */
+static u32 held;
+static void find_saved_sp()
+{
+	/* The kernel's code for interrupts begins with lui $k0, 0x8000 and sq $sp, x($k0). x may differ between consoles. */
+	const u32 st = kmode_on(), *code = (const u32 *)0x80000200;
+	const u32 first = code[0], second = code[1];
+	kmode_off(st);
+	if (first == 0x3C1A8000 && second >> 16 == 0x7F5D && !(second & 0x800F)) saved_sp = 0x80000000 + (second & 0xffff);
+}
+static bool may_switch()
+{
+	struct { int status; u32 function, stack, size, more[12]; } t;
+	if (!saved_sp) return true;
+	const u32 sp = *(volatile u32 *)saved_sp;
+	if (sp - 0x80000000 < 0x80000) return true;                  /* the kernel itself */
+	const int id = kernel(iGetThreadId);
+	if (id <= 0 || kernel(iReferThreadStatus, id, ptr(&t)) < 0 || sp - t.stack <= t.size) return true;
+	for (const Part *p = &first_part; p; p = p->next)            /* in a hook */
+		if (sp >= ptr(p->slots) && sp <= ptr(p->end)) return true;
+	if ((sp & 15) || !ee_ok(sp, 0) || sp >= 0x02000000) { held = 0; return false; }
+	if (++held >= 30) own_stacks = true;                         /* half a second: this is a stack */
+	return own_stacks;
+}
 static int on_vblank(int)
 {
-	kernel(iSignalSema, vsema);
+	if (may_switch()) { held = 0; kernel(iSignalSema, vsema); }
 	asm volatile("sync.l\n ei");
 	return 0;
 }
@@ -656,6 +686,7 @@ extern "C" void agent_entry()
 	t.gp = gp; t.prio = 0; t.cur = 0; t.attr = t.opt = 0;
 	tid = kernel(CreateThread, ptr(&t));
 	if (vsema < 0 || tid < 0) return;
+	find_saved_sp();
 	kernel(StartThread, tid);
 	kernel(AddIntcHandler, 2, ptr(on_vblank)); /* INTC_VBLANK_S */
 	kernel(EnableIntc, 2);

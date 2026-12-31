@@ -28,6 +28,7 @@ struct Thread {
 	State state = Ready;
 	u64 wait = 0, order = 0;
 	int wakeups = 0;
+	u32 stack = 0, stack_size = 0;                 // EE
 	struct Call { u64 r[32]; u32 pc, npc; int module; std::function<void(int, u32)> done; };
 	std::vector<Call> calls;                       // module start functions in progress
 	Thread(u32 start, u32 sp, int prio, int number) : pc(start), npc(start + 4), entry(start), priority(prio), id(number) { r[29] = sp; }
@@ -101,6 +102,7 @@ private:
 	std::vector<Semaphore> ee_semaphores{ {} }, iop_semaphores{ {} };
 	std::vector<std::pair<u32, u32>> interrupts;
 	u32 interrupts_on = 0;
+	const Thread *interrupted = nullptr;
 	std::map<std::string, u32> libraries;
 	std::unordered_map<u32, Import> imports;
 	struct File { Bytes data; std::size_t at; fs::path save_to; };

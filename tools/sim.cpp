@@ -7,6 +7,7 @@
 
 static u64 sx(u64 v) { return static_cast<u64>(static_cast<s64>(static_cast<s32>(v))); }
 constexpr u64 TRASH = 0xDEADDEADDEADDEAD;
+constexpr u32 SAVED_SP = 0x1230;                  // the PS2 has it at 0x10C0
 
 // ---- processors -------------------------------------------------------------------
 u8 *Cpu::address(u32 a, u32 n)
@@ -20,6 +21,7 @@ u8 *Cpu::address(u32 a, u32 n)
 	if (a >> 29 == 4 || a >> 29 == 5) {
 		if (status & 0x18) fail("EE: kernel address {:08x} from user mode", a);
 		u32 p = a & 0x1fffffff;
+		if (p < 0x80000) return &memory[p];
 		if (p >= 0x1c000000 && p < 0x1c200000) return &(*bus)[p - 0x1c000000];
 		fail("EE: bad kernel address {:08x}", a);
 	}
@@ -278,6 +280,10 @@ void Machine::load_elf(const fs::path &p)
 	Elf e(load(p));
 	for (auto &s : e.segments) if (s.type == 1) std::memcpy(&ee.memory.at(s.address), &e.data.at(s.offset), s.file_size);
 	auto &t = start_thread(e.entry, 0x1fe0000, 1);
+	t.stack = 0x1f00000;
+	t.stack_size = 0x100000;
+	ee.set_word(0x200, 0x3C1A8000);               // how the kernel's code for interrupts begins: lui $k0, 0x8000
+	ee.set_word(0x204, 0x7F5D0000 | SAVED_SP);    // sq $sp, SAVED_SP($k0)
 	t.r[28] = 0x7f0000;
 	t.r[4] = 1;
 }
@@ -539,6 +545,8 @@ void Machine::ee_syscall(Thread &c)
 		if (stack % 16) fail("CreateThread: unaligned stack");
 		Thread &t = start_thread(word(1), stack + word(3) - 64, static_cast<int>(word(5)));
 		t.r[28] = word(4);
+		t.stack = stack;
+		t.stack_size = word(3);
 		t.state = Thread::Dormant;
 		result = static_cast<u64>(t.id);
 		break;
@@ -554,6 +562,13 @@ void Machine::ee_syscall(Thread &c)
 	case 0x44: if (auto &s = ee_semaphores.at(a0); s.count) s.count--; else { c.state = Thread::Waiting; c.wait = a0; } result = a0; break;
 	case 0x10: interrupts.emplace_back(a0, static_cast<u32>(a[1])); result = 1; break;
 	case 0x14: interrupts_on |= 1u << a0; break;
+	case -0x2f: result = interrupted ? static_cast<u64>(interrupted->id) : 0; break;
+	case -0x31: {
+		const Thread &t = *ee_threads.at(a0 - 1);
+		const u32 status[12] = { 1, t.entry, t.stack, t.stack_size, static_cast<u32>(t.r[28]) };
+		for (u32 i = 0; i < 12; i++) ee.put(static_cast<u32>(a[1]) + 4 * i, status[i]);
+		break;
+	}
 	case 0x7fff: done = true; c.state = Thread::Dead; break;
 	default:
 		if (n >= 0x4000) {
@@ -607,8 +622,11 @@ bool Machine::game_function(Thread &c, int id, const u64 *a, u64 &result)
 	return true;
 }
 
-void Machine::interrupt(Thread *)
+void Machine::interrupt(Thread *stopped)
 {
+	const u32 sp = stopped ? static_cast<u32>(stopped->r[29]) : 0x80018000;
+	ee.set_word(SAVED_SP, sp);
+	interrupted = stopped;
 	for (auto [cause, handler] : interrupts) {
 		if (cause != 2) continue;
 		Thread t(handler, 0x1ff0000, -1, 0);
@@ -619,6 +637,9 @@ void Machine::interrupt(Thread *)
 		for (int k = 0; t.pc != 0x1fffff0; k++) { if (k > 500) fail("the interrupt handler doesn't return"); ee.step(t); }
 		ee.status = saved;
 	}
+	if (!stopped) return;                         // the kernel saves the registers of a thread below its $sp when another one takes over
+	for (auto &x : ee_threads)
+		if (x->state == Thread::Ready && x->priority < stopped->priority && (sp % 16 || sp < 0x80280 || sp > 0x2000000)) fail("thread switch at {:08x} while $sp is {:08x}", stopped->pc, sp);
 }
 void Machine::run(u64 limit, const std::function<bool(Machine &)> &until)
 {

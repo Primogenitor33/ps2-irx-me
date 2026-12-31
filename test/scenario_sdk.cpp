@@ -30,6 +30,30 @@ IRXME_FUNCTION(float, pickf, 0x311000, int, float, int, float);
 IRXME_FUNCTION(int, nested, 0x312000, int);
 IRXME_FUNCTION(int, mid, 0x320000, int);
 IRXME_FUNCTION(int, changed, 0x321000);
+/* Runs with this in $sp until the plugin has seen that many more frames, or for as many rounds. Returns the frames. */
+extern "C" int with_sp(u32 sp, int frames, int rounds);
+asm(R"(
+	.text
+	.set push
+	.set noreorder
+	.globl with_sp
+with_sp:
+	move  $8, $29
+	move  $29, $4
+	lui   $9, 0x30
+	lw    $10, 0x30($9)
+1:	lw    $2, 0x30($9)
+	subu  $2, $2, $10
+	slt   $11, $2, $5
+	beqz  $11, 2f
+	 addiu $6, $6, -1
+	bgtz  $6, 1b
+	 nop
+2:	jr    $31
+	 move  $29, $8
+	.set pop
+)");
+alignas(16) static char own_stack[4096];
 extern "C" void scenario()
 {
 	int i;
@@ -48,6 +72,9 @@ extern "C" void scenario()
 	for (i = 0; V(11) != 1 && i < 60000000; i++) ;
 	check("thread", V(11));
 	check("frames", V(12) > 0);
+	with_sp(0x47800080, 1000, 2000000);       /* data in $sp, as Ratchet & Clank has while it draws: nothing may interrupt this */
+	check("frames after data in $sp", with_sp(reinterpret_cast<u32>(&i) & ~15u, 2, 20000000) >= 2);
+	check("frames on a stack of the game's own", with_sp(reinterpret_cast<u32>(own_stack + sizeof(own_stack)), 3, 40000000) >= 3);
 	check("unhooked", tc(1));
 	if (game.code_loader) {
 		check("code0", code0(5));               /* +1000 by the plugin's hook */

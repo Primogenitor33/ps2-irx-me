@@ -11,6 +11,9 @@
   mods could disturb each other before: with Widescreen 1.1, the entries of Quick Travel+'s list were drawn on top of each other.
   Finished plugins don't have to be built again, with one exception: if a replacement reads its return address or its caller's stack,
   it now has to be placed with `hook_jump`.
+- Ratchet & Clank could freeze when a frame took too long, for example while a plugin copied a lot of memory at once. The game keeps
+  other data in the stack pointer while it draws, and its registers were lost if the core interrupted it there. The core now waits
+  for the next frame then.
 - New: `hook_jump`, for assembly that goes on elsewhere instead of returning, or needs the return address or the caller's stack. It keeps
   no registers, as `hook_native` did before. Plugins that use it also work with 1.0.0.
 - New folder `compiler`: compiles plugins on 64-bit Windows, Linux and WSL without installing anything. For mod managers, which can

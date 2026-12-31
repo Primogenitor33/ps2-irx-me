@@ -130,13 +130,14 @@ static void general_tests(Tests &t)
 	std::map<std::string, std::string> checks;
 	for (auto &c : m.calls) if (c.name == "check") checks[c.args[0]] = c.args[1];
 	const std::map<std::string, std::string> expected{ { "sum9", "385" }, { "sum9again", "145" }, { "pickf", std::to_string(0x41000000) }, { "nested", "40" }, { "mid", "101" }, { "changed", "0" },
-		{ "skip", std::to_string(0x1234) }, { "kept", "1" }, { "native", std::to_string(0x7777) }, { "thread", "1" }, { "frames", "1" } };
+		{ "skip", std::to_string(0x1234) }, { "kept", "1" }, { "native", std::to_string(0x7777) }, { "thread", "1" }, { "frames", "1" },
+		{ "frames after data in $sp", "1" }, { "frames on a stack of the game's own", "1" } };
 	if (g.code_loader) {
 		const std::map<std::string, std::string> code{ { "code0", "1090" }, { "swap", "1" }, { "code1", "1091" }, { "code2", "1092" }, { "changes", "4" } };
 		t.expect("hooks follow code that the game replaces", std::ranges::all_of(code, [&](auto &e) { return checks.contains(e.first) && checks.at(e.first) == e.second; }), m.log + text(m.calls));
 	}
 	bool all = std::ranges::all_of(expected, [&](auto &e) { return checks.contains(e.first) && checks.at(e.first) == e.second; });
-	t.expect("SDK self-test: memory, alloc, call, hooks, threads, frames", all && !contains(m.log, "FAIL") && contains(m.log, "late:"), m.log + text(m.calls));
+	t.expect("SDK self-test: memory, alloc, call, hooks, threads, frames, data in $sp", all && !contains(m.log, "FAIL") && contains(m.log, "late:"), m.log + text(m.calls));
 	std::smatch s;
 	for (std::string rest = m.log; std::regex_search(rest, s, std::regex(R"(\w+: \d+ checks, \d+ bad)")); rest = s.suffix()) say("     {}", s[0].str());
 	t.expect("skipped hooks are reported", contains(m.log, "hooked calls ran without the mods' code"), m.log);

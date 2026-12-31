@@ -55,6 +55,8 @@ Channel 0 belongs to the agent thread, channels 1 to 4 to hooks.
   until the IOP reports that the callback is done. This is why calls made in a callback run
   on the game's thread.
 - **Outside a hook**: requests wait for the agent thread, which wakes up every vertical blank.
+  It doesn't if the game has something other than a stack in `$sp` at that moment: the kernel saves the registers of an
+  interrupted thread there. Ratchet & Clank does that while it draws. The agent then waits for the next vertical blank.
 - **IOP side**: one thread polls the mailbox every 200 µs and wakes a worker per channel.
 
 **Writes from the EE to IOP RAM can get lost.** PCSX2 drops them while the IOP has its cache
