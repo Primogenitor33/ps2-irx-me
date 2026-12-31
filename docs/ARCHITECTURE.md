@@ -63,6 +63,10 @@ Channel 0 belongs to the agent thread, channels 1 to 4 to hooks.
 isolated, which happens during every module load. The agent reads each write back and repeats
 it. Keep that in mind when you change `iop_wr` or `iop_copy`.
 
+**The IOP can read old values.** Its data cache doesn't notice what the EE writes into IOP RAM. PCSX2
+doesn't have this cache, the simulator in `./irxme test` does. So the core uses the mailbox only through uncached
+addresses, and `read()` and `read_string()` bring the caller's buffer up to date before they return.
+
 ## Hooks
 
 A hook replaces two instructions with a jump to a generated stub. The stub takes one of the

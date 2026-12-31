@@ -64,7 +64,18 @@ void irxme::on_message(void (*cb)(const char *)) { listener = cb; }
 constexpr int PRIORITY = 40;
 constexpr int POLL_US = 200;             // hook latency vs. IOP load
 
-alignas(64) static Mailbox mbox;
+// The EE writes straight into IOP RAM, and the IOP's data cache doesn't notice. So the mailbox is only used
+// through uncached addresses, and what the EE wrote into a caller's buffer is put into the cache again.
+alignas(64) static Mailbox mailbox;
+template <class T> static T *uncached(T *p) { return reinterpret_cast<T *>(reinterpret_cast<u32>(p) | 0xA0000000); }
+#define mbox (*uncached(&mailbox))
+static void refresh(void *to, u32 len)
+{
+	volatile u8 *p = static_cast<volatile u8 *>(to);
+	for (; len && (reinterpret_cast<u32>(p) & 3); p++, len--) *p = *uncached(p);
+	for (; len >= 4; p += 4, len -= 4) *reinterpret_cast<volatile u32 *>(p) = *uncached(reinterpret_cast<volatile u32 *>(p));
+	for (; len; p++, len--) *p = *uncached(p);
+}
 static int worker_tid[CHANNELS], ch0_lock, api_lock, hook_lock;
 
 
@@ -161,11 +172,21 @@ static int simple(u32 op, u32 a0, u32 a1, u32 a2, u32 a3, u32 a4)
 }
 static u32 physical(const void *p) { return reinterpret_cast<u32>(p) & 0x1fffff; }
 
-int irxme::read(void *dst, u32 src, u32 len)  { return len ? simple(OP_READ, src, physical(dst), len, 0, 0) : 0; }
+int irxme::read(void *dst, u32 src, u32 len)
+{
+	const int r = len ? simple(OP_READ, src, physical(dst), len, 0, 0) : 0;
+	if (r >= 0) refresh(dst, len);
+	return r;
+}
 int irxme::write(u32 dst, const void *src, u32 len) { return len ? simple(OP_WRITE, dst, physical(src), len, 0, 0) : 0; }
 int irxme::patch_code(u32 dst, const void *src, u32 len) { return len ? simple(OP_WRITE, dst, physical(src), len, 1, 0) : 0; }
 int irxme::fill(u32 dst, int byte, u32 len)   { return simple(OP_FILL, dst, byte, len, 0, 0); }
-int irxme::read_string(char *dst, u32 src, u32 max) { return simple(OP_READSTR, src, physical(dst), max, 0, 0); }
+int irxme::read_string(char *dst, u32 src, u32 max)
+{
+	const int r = simple(OP_READSTR, src, physical(dst), max, 0, 0);
+	if (r >= 0) refresh(dst, r + 1);
+	return r;
+}
 u32 irxme::dropped_events() { return mbox.dropped; }
 
 int irxme::call(Call &k)

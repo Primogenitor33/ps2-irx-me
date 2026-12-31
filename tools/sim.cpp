@@ -644,6 +644,7 @@ void Machine::interrupt(Thread *stopped)
 void Machine::run(u64 limit, const std::function<bool(Machine &)> &until)
 {
 	ee.serial = [this](char c) { print(std::string(1, c)); };
+	ee.iop = &iop;
 	ee.bus = &iop.memory;                          // here, because a Machine can be moved
 	ee.syscall = [this](Thread &t) { ee_syscall(t); };
 	constexpr u64 VBLANK = 400000;
