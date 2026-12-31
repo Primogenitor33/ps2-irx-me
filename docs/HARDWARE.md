@@ -104,8 +104,7 @@ To use another folder than `/mods/p3fes`, change `root=` in `config/irxme-p3fes.
 ## Writing files
 
 Everything that is written goes into one file, `overlay.vfs` in the mods folder, next to `irxme/`. The launcher makes it when
-a game is started and there is none, on USB and on the PS2's internal hard disk. Without the launcher, on MX4SIO or iLink,
-or for another size than 1 MB, make it on a PC:
+a game is started and there is none, on every drive. Without the launcher, or for another size than 1 MB, make it on a PC:
 
 ```bash
 irxme vfs create overlay.vfs 1024      # KB, from 64 to 65536

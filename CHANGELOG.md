@@ -6,6 +6,8 @@
   looks into the folders `DVD` and `CD`. `p3fes.iso` and `rac1.iso` still work.
 - The launcher stops and names the folder if a game has no mods folder. Before, only `cannot open host:...` showed up later.
 - Console: the list of loaded mods stays on the TV for 15 seconds instead of 5.
+- The launcher also makes `overlay.vfs` on an exFAT or FAT32 hard disk, on MX4SIO and on iLink. "Hard disk" for the mods works with
+  these formats too.
 - The console self-test shows the values it got when the hook check fails.
 - Hooks in EE code (`hook_native`, and `hook` in main RAM plugins) keep the registers that the original might have left alone. Two
   mods could disturb each other before: with Widescreen 1.1, the entries of Quick Travel+'s list were drawn on top of each other.
