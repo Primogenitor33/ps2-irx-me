@@ -96,6 +96,7 @@ static int pressed()                                      // waits for a button 
 [[noreturn]] static void leave()
 {
 	stop_controllers();
+	clean_start();                                          // nothing of ours may still be running, the USB controller least of all
 	SifExitRpc();
 	LoadExecPS2("rom0:OSDSYS", 0, nullptr);
 	for (;;) ;

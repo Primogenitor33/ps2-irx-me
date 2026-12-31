@@ -10,6 +10,7 @@
   these formats too.
 - Mods on the PS2's hard disk: in a partition called `mods` or `+mods`, the game's folder can be at the top, as `p3fes`. Capitals don't
   matter in any of these names. If the folder is missing, the launcher shows what it found instead.
+- The launcher stops its drivers and the USB controller before it goes back to the PS2 menu. Opening it again from there could hang.
 - New in the documentation: how to make a partition for mods from a PC, on Linux and Windows.
 - The console self-test shows the values it got when the hook check fails.
 - Hooks in EE code (`hook_native`, and `hook` in main RAM plugins) keep the registers that the original might have left alone. Two
