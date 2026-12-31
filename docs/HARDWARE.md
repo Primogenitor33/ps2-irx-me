@@ -161,8 +161,10 @@ On an SCPH-50001:
 | Ratchet & Clank from its disc, mods on USB | The self-test, replaced files, and a plugin in main RAM |
 | Ratchet & Clank from its disc, mods on the internal hard disk (APA) | The same |
 
-In PCSX2 with emulated drives, which are more forgiving than real ones, so far: the launcher, finding an ISO by its program (on
-USB with FAT32 or exFAT, and on a FAT32 hard disk), writing files, the smaller USB driver, plugins that load after the game's
+A second tester started an ISO with a name of its own from the launcher on a console, with mods.
+
+In PCSX2 with emulated drives, which are more forgiving than real ones, so far: finding such an ISO on every kind of drive (USB
+with FAT32 or exFAT, FAT32 hard disk), writing files, the smaller USB driver, plugins that load after the game's
 drivers, and games installed on the hard disk. MX4SIO, iLink and FAT32 or exFAT hard disks have not been tried on a console yet.
 
 If something doesn't work, a [bug report](https://github.com/Primogenitor33/ps2-irx-me/issues) with the console's model number and

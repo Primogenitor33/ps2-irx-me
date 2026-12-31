@@ -35,7 +35,7 @@ SET IT UP
        Square       its settings           O        back to the PS2 menu
 
    The settings say where the game is (disc, USB, hard disk ...), where its mods
-   are, and whether it shows for 5 seconds which mods were loaded.
+   are, and whether it shows for 15 seconds which mods were loaded.
 
 
 GOOD TO KNOW

@@ -487,7 +487,7 @@ static u32 load(const char *name)
 struct Choice { const char *name, *shown; };
 static const Choice game_from[] = { { "disc", "Disc" }, { "usb", "USB" }, { "hdd", "Hard disk, installed" }, { "ata", "Hard disk, ISO on exFAT" }, { "mx4sio", "MX4SIO" }, { "ilink", "iLink" } };
 static const Choice mods_from[] = { { "usb", "USB" }, { "hdd", "Hard disk" }, { "mx4sio", "MX4SIO" }, { "ilink", "iLink" }, { "none", "No mods" } };
-static const Choice log_shown[] = { { "log", "Show for 5 seconds" }, { "none", "Off" } };
+static const Choice log_shown[] = { { "log", "Show for 15 seconds" }, { "none", "Off" } };
 
 struct Game {
 	const char *id, *title, *program, *small;                         // small: " usb ", drives with a smaller driver for it (tools/savings.cpp)

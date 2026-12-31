@@ -292,7 +292,7 @@ static void show_log()
 		sprintf(t, n < 0 ? "%s: NOT THERE" : "%s: %d BYTES", a_file, n);
 		show(0, line++, t, n < 0 ? RED : GREEN);
 	}
-	if (failed) show(0, line++, "RED LINES ARE PROBLEMS.", YELLOW); else seconds = 5;
+	if (failed) show(0, line++, "RED LINES ARE PROBLEMS.", YELLOW); else seconds = 15;      // a TV can take some of that to show the new picture
 	countdown();
 }
 
