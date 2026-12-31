@@ -713,6 +713,17 @@ static void give_to_neutrino(const char *folder, const char *settings)
 	sbv_patch_enable_lmb();
 	if (SifExecModuleBuffer(files_irx, sizeof(files_irx), 0, nullptr, &result) < 0 || result == 1) stop("Can't load my own driver.", "Start it from another file manager.");
 }
+/* Neutrino reads the disc at once and gives up if the drive is still looking at it. After 20 seconds it may try anyway. */
+static void wait_for_disc()
+{
+	sbv_patch_enable_lmb();
+	for (int i = 0; i < 40; i++) {
+		int result = 0;
+		if (SifExecModuleBuffer(files_irx, sizeof(files_irx), 5, "disc", &result) < 0 || result & 16) return;
+		if (!i) scr_printf("Waiting for the disc\n\n   ");
+		for (int k = 0; k < 30; k++) next_picture();
+	}
+}
 static bool file_has(const char *folder, const char *a, const char *b, const char *c, const char *words = nullptr)
 {
 	static char name[400];
@@ -885,6 +896,7 @@ int main(int argc, char **argv)
 
 	init_scr();
 	scr_printf("\n\n   PS2-IRX-ME\n\n   %s\n   Game: %s %s\n   Mods: %s %s\n\n   ", g.title, disc ? "" : g.game, where, g.mods, root);
+	if (disc) wait_for_disc();
 	strcpy(file, folder); strcat(file, "neutrino.elf");
 	u32 entry = load(file);
 	if (mods) give_to_neutrino(folder, toml);

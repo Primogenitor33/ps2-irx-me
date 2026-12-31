@@ -31,5 +31,6 @@ constexpr address level_contents            = 0x0013A4E0;
 constexpr address title_main                = 0x001E9658;  // the title screen's main(), only while it is loaded
 
 constexpr address bolts                     = 0x0015ED98;  // int, as shown on screen
-constexpr address bolts_collected           = 0x0013DF38;  // int, rose together with bolts; meaning is a guess
+constexpr address level                     = 0x0015ED84;  // int, 0 Veldin, 1 Novalis, 5 Rilgar
+constexpr address bolts_collected           = 0x0013DF38;  // int[19], one per level, rises together with bolts
 }

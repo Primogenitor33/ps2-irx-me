@@ -15,6 +15,9 @@
 - Console: the loader and mods could read old values from the IOP's data cache instead of what the game's side had just written.
   PCSX2 doesn't have this cache.
 - The launcher stops its drivers and the USB controller before it goes back to the PS2 menu. Opening it again from there could hang.
+- A game from disc: the launcher waits until the drive has recognised the disc. Shortly after switching on, Neutrino could stop with
+  "Unable to open SYSTEM.CNF from disk".
+- Ratchet & Clank: `bolts_collected` is one counter per level, and `level` is new.
 - New in the documentation: how to make a partition for mods from a PC, on Linux and Windows.
 - The console self-test shows the values it got when the hook check fails.
 - Hooks in EE code (`hook_native`, and `hook` in main RAM plugins) keep the registers that the original might have left alone. Two

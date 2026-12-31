@@ -78,8 +78,16 @@ static struct { u32 magic; void *next; u16 version, mode; char name[8]; void *fu
 	0x41C00000, nullptr, 0x0101, 0, { 'i', 'r', 'x', 'm', 'e', 'f', 'i', 'l' },
 	{ reinterpret_cast<void *>(nothing), reinterpret_cast<void *>(nothing), reinterpret_cast<void *>(restart), reinterpret_cast<void *>(nothing), nullptr } };
 
+// Has the drive recognised the disc, and is it ready for commands? After switching on, that takes a while.
+static bool disc_ready()
+{
+	volatile u8 *drive = reinterpret_cast<volatile u8 *>(0xBF402000);
+	return drive[0x0F] > 4 && (drive[0x05] & 0xC0) == 0x40;      // type: 0 = none, 1 to 4 = still looking
+}
+
 extern "C" int _start(int argc, char *argv[])
 {
+	if (argc > 1 && !strcmp(argv[1], "disc")) return MODULE_NO_RESIDENT_END | (disc_ready() ? 16 : 0);
 	if (argc > 1 && !strcmp(argv[1], "stop")) { stop_usb(); return MODULE_NO_RESIDENT_END; }      // right before a restart
 	if (AddDrv(&device)) return MODULE_NO_RESIDENT_END;
 	auto *exports = reinterpret_cast<irx_export_table *>(&library);

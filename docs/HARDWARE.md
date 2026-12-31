@@ -249,11 +249,12 @@ On an SCPH-50001:
 | Persona 3 FES from an ISO on a USB drive | The self-test, and mods |
 | An ISO with a name of its own, found by the launcher, ISO and mods on USB | The game starts, and mods |
 | Ratchet & Clank from its disc, mods on USB | The self-test, replaced files, and a plugin in main RAM |
-| Ratchet & Clank from its disc, mods on the internal hard disk (APA) | The same |
+| Ratchet & Clank from its disc, mods on the internal hard disk (APA) | The same, writing files, and 37 minutes on three planets |
+| Persona 3 FES installed on the internal hard disk, mods there too (APA) | The self-test, 5 starts with 15 mods, a replaced file, and 15 minutes with two battles |
+| Back to the PS2 menu and into the launcher again | 3 times, started by a command over the network |
 
 In PCSX2 with emulated drives, which are more forgiving than real ones, so far: finding such an ISO on a
-FAT32 hard disk, writing files, the smaller USB driver, plugins that load after the game's
-drivers, and games installed on the hard disk. MX4SIO, iLink and FAT32 or exFAT hard disks have not been tried on a console yet.
+FAT32 hard disk, the smaller USB driver, and plugins that load after the game's drivers. MX4SIO, iLink and FAT32 or exFAT hard disks have not been tried on a console yet.
 
 If something doesn't work, a [bug report](https://github.com/Primogenitor33/ps2-irx-me/issues) with the console's model number and
 what the TV shows with `screen = log` or `screen = test` helps.
