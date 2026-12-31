@@ -18,6 +18,8 @@
 - A game from disc: the launcher waits until the drive has recognised the disc. Shortly after switching on, Neutrino could stop with
   "Unable to open SYSTEM.CNF from disk".
 - Ratchet & Clank: `bolts_collected` is one counter per level, and `level` is new.
+- Ratchet & Clank: `on_frame` and `IRXME_EVERY_FRAME` did nothing after "Load Game" on the first title screen, because the game turns the
+  vertical blank interrupt off after a movie.
 - New in the documentation: how to make a partition for mods from a PC, on Linux and Windows.
 - The console self-test shows the values it got when the hook check fails.
 - Hooks in EE code (`hook_native`, and `hook` in main RAM plugins) keep the registers that the original might have left alone. Two

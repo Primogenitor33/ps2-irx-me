@@ -31,7 +31,9 @@ inline constexpr irxme::Game game{
 
 	.memory_start = 0x00095000,                 // below the program, nobody uses it
 	.memory_end   = 0x00100000,
-	.patches = {},
+	// The game turns the vertical blank interrupt off after a movie. It can stay off in the levels, and mods need it.
+	// This is its function for turning any interrupt off, but it only uses it for this one.
+	.patches = { { 0x00119058, 0x0C0461FC, 0x24020001, "leave the vertical blank interrupt on" } },
 	// The sound driver's 240 KB in one piece are what decides: with 1413 KB they just fit, with less the game stops. It
 	// also takes the largest free piece for a moment when it loads sounds, but does with less. Tested on every planet.
 	.iop_needed = 1432 * 1024,
