@@ -284,8 +284,12 @@ the image again. The emulator may know a game by its program, which is a differe
 What the PS3 Developer wiki says about that emulator (`ps2_netemu`), none of it tried with this yet:
 
 - It only runs image files, and its own image descriptor has an example of 5.3 GB, more than a DVD5.
-- It translates the game's code and may not notice when code changes later, which hooks do. Its command 0x01 with 0x10 makes it start over at
-  an address. That would be the first thing to try if the self-test fails at "HOOK A FUNCTION".
+- It translates the game's code, and notices changed code only when the game empties the instruction cache, which our core does after each change.
+  Command 0x21 with 0 takes part of that away, and games that load code while running have trouble with it. Sony's own config for Persona
+  3 FES (it was sold for the PS3) has that command, so leave it out. The rest of that config fits our program.
+- If hooks still fail, command 0x01 with 0x0E makes the emulator translate everything again when the game reaches an address.
+- It can emulate a PS2 hard disk from a file `IMAGE.DAT`. Byte 0x2C of `ps2bootparam.dat` turns that on and holds its size in GB. Mods could
+  lie there instead of on the disc, `irxmefs` reads that format already.
 - Command 0x28 with 0 makes seeking instant. Mods and game files lie far apart on the disc.
 
 `tools/iso.cpp` builds the image. `discfs.irx` holds the disc driver's lock for each read, like the system does for the game. Otherwise the
