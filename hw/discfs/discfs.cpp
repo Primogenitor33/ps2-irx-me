@@ -227,6 +227,8 @@ static iop_device_t dev = { "host", IOP_DT_FS, 1, "Mods on the disc", &ops };
 extern "C" int _start(int argc, char *argv[])
 {
 	irxme::clean_start("discfs");
+	for (u32 *l = *(u32 **)GetLoadcoreInternalData(); l; l = (u32 *)*l)
+		if (!memcmp(l + 3, "hddfs\0\0", 8)) return MODULE_NO_RESIDENT_END;      // the mods are on the hard disk
 	iop_sema_t s;
 	if (argc > 1) strncpy(root, argv[1], sizeof(root) - 1);
 	s.attr = 1; s.option = 0; s.initial = 1; s.max = 1;

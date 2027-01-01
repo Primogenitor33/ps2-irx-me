@@ -115,13 +115,25 @@ static void add(Folder &to, const fs::path &from)
 // Without a function of the game that loads modules, the loader would be larger than its place.
 bool has_disc_loader(const irxme::Game &g) { return g.has_neutrino() && g.load_module; }
 
+// A copy of the mods with the core for them in it.
+fs::path with_core(const Entry &e, const fs::path &mods)
+{
+	const std::string id = e.game.id;
+	const fs::path work = temporary_folder(), core = folders(e).dist / "next_to_game/irxme" / id / "irxme.irx";
+	if (!fs::exists(core)) fail("run \"irxme build {}\" first", id);
+	fs::copy(mods, work, fs::copy_options::recursive);
+	fs::create_directories(work / "irxme" / id);
+	fs::copy_file(core, work / "irxme" / id / "irxme.irx", fs::copy_options::overwrite_existing);
+	return work;
+}
+
 // mods: what would be next to the game for PCSX2, with the folder irxme.
 void build_disc(const Entry &e, const fs::path &image, const fs::path &mods, const fs::path &out)
 {
 	const irxme::Game &g = e.game;
 	const fs::path dist = folders(e).dist, ready = dist / "disc";
 	if (!has_disc_loader(g)) fail("{} can't load mods from its disc yet", g.id);
-	if (!fs::exists(ready / "discfs.irx")) fail("run \"irxme build {}\" first", g.id);
+	if (!fs::exists(ready / "hddfs.irx")) fail("run \"irxme build {}\" first", g.id);
 	if (fs::exists(out) && fs::equivalent(image, out)) fail("the new image needs another name");
 	std::ifstream in(image, std::ios::binary);
 	if (!in) fail("can't open {}", image.string());
@@ -151,11 +163,8 @@ void build_disc(const Entry &e, const fs::path &image, const fs::path &mods, con
 	look(root);
 	if (std::ranges::any_of(root.folders, [](auto &f) { return f->name == "mods"; })) fail("{} has mods in it already, take the original", image.string());
 
-	// The mods and the core. The driver goes to the top, where the game's own one finds it by a short name.
-	const fs::path work = temporary_folder();
-	fs::copy(mods, work, fs::copy_options::recursive);
-	fs::create_directories(work / "irxme" / g.id);
-	fs::copy_file(dist / "next_to_game/irxme" / g.id / "irxme.irx", work / "irxme" / g.id / "irxme.irx", fs::copy_options::overwrite_existing);
+	// The mods and the core. The drivers go to the top, where the game's own one finds them by a short name.
+	const fs::path work = with_core(e, mods);
 	root.folders.push_back(std::make_unique<Folder>("mods", &root, true));
 	Folder &all = *root.folders.back();
 	all.folders.push_back(std::make_unique<Folder>(g.id, &all, true));
@@ -179,15 +188,18 @@ void build_disc(const Entry &e, const fs::path &image, const fs::path &mods, con
 	const u32 old_sector = at<u32>(top, program + 2), old_size = at<u32>(top, program + 10);
 	Bytes code = read(old_sector, sectors(old_size));
 	code.resize(old_size);
-	const Bytes driver = load(ready / "discfs.irx");
+	struct Driver { std::string name; Bytes data; u32 sector; };
+	std::vector<Driver> drivers;
+	for (auto [file, name] : { std::pair{ "dev9.irx", "DEV9.IRX;1" }, { "atad.irx", "ATAD.IRX;1" }, { "hddfs.irx", "HDDFS.IRX;1" }, { "discfs.irx", "DISCFS.IRX;1" } })
+		drivers.push_back({ name, load(ready / file), 0 });
 	code = patch_program(code, load_text(ready / std::format("{:08X}.IrxLoaderDisc.pnach", g.crc)));
 	const bool fits = sectors(code.size()) <= sectors(old_size);
 
 	const u32 original = sectors(fs::file_size(image));
-	u32 code_sector = old_sector, driver_sector = 0;
+	u32 code_sector = old_sector;
 	auto arrange = [&](u32 next) {
 		for (auto *f : list) if (f->added) { f->size = static_cast<u32>(listing(*f).size()); f->sector = next; next += sectors(f->size); }
-		driver_sector = next; next += sectors(driver.size());
+		for (auto &x : drivers) { x.sector = next; next += sectors(x.data.size()); }
 		if (!fits) { code_sector = next; next += sectors(code.size()); }
 		for (auto *f : list) for (auto &x : f->files) { x.sector = next; next += sectors(x.size); }
 		return (next + EDGE - 1) / EDGE * EDGE;
@@ -200,9 +212,10 @@ void build_disc(const Entry &e, const fs::path &image, const fs::path &mods, con
 	}
 	if (total > DVD9) fail("{} MB is too large for a DVD9", u64{total} * SECTOR >> 20);
 
-	Bytes entry = record("DISCFS.IRX;1", driver_sector, static_cast<u32>(driver.size()), false);
-	const Bytes folder = record("mods", all.sector, all.size, true);
-	entry.insert(entry.end(), folder.begin(), folder.end());
+	Bytes entry;
+	auto enter = [&](const Bytes &r) { entry.insert(entry.end(), r.begin(), r.end()); };
+	for (auto &x : drivers) enter(record(x.name, x.sector, static_cast<u32>(x.data.size()), false));
+	enter(record("mods", all.sector, all.size, true));
 	if (end % SECTOR == 0 || end % SECTOR + entry.size() > SECTOR) fail("there is no room for a folder on this disc");
 	std::ranges::copy(entry, top.begin() + end);
 	root.size = std::max(root.size, static_cast<u32>(end + entry.size()));
@@ -261,7 +274,7 @@ void build_disc(const Entry &e, const fs::path &image, const fs::path &mods, con
 		write(layer + 17, read(17, 1));
 	}
 	write(code_sector, code);
-	write(driver_sector, driver);
+	for (auto &x : drivers) write(x.sector, x.data);
 	for (auto *f : list) for (auto &x : f->files) write(x.sector, load(x.path));
 	write(total - 1, Bytes(SECTOR));
 	o.close();

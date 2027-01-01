@@ -7,8 +7,8 @@
 //    the IOP to load host:irxme/<id>/irxme.irx, run the EE agent that module
 //    uploads, and then start the trigger as if nothing happened.
 //
-// DISC: the program on a disc image has this in it. There is no host:, so the driver that
-// makes the mods on the disc readable is loaded first, from the disc.
+// DISC: the program on a disc image has this in it. There is no host:, so the drivers that make the mods on a
+// hard disk or on the disc readable are loaded first, from the disc. Those without work to do don't stay.
 //
 // PRELOADED: on a console, under Neutrino, the core is already in place and
 // Neutrino's patches have done step 1.
@@ -77,7 +77,8 @@ extern "C" void loader_boot()
 {
 	set_trigger(saved[0], saved[1]);
 #ifdef DISC
-	if (load("cdrom0:\\DISCFS.IRX;1", sizeof("mods/" IRXME_GAME_ID), "mods/" IRXME_GAME_ID) < 0) return;
+	static const char drivers[][24] = { "cdrom0:\\DEV9.IRX;1", "cdrom0:\\ATAD.IRX;1", "cdrom0:\\HDDFS.IRX;1", "cdrom0:\\DISCFS.IRX;1" };
+	for (auto &d : drivers) load(d, sizeof("mods/" IRXME_GAME_ID), "mods/" IRXME_GAME_ID);
 #endif
 #ifndef PRELOADED
 	// The id goes along as an argument: the core refuses to run in another game.

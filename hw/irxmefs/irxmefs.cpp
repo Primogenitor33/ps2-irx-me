@@ -19,6 +19,8 @@
  * made with "irxme vfs create", it is laid over the folder: what is written, changed or
  * deleted through host: goes in there (include/irxme/vfs.hpp), and what is in there is
  * found first. The files underneath stay as they are.
+ *
+ * OWN_DISK: hw/hddfs, which has the PS2's hard disk for itself.
  */
 #define IRXME_ANY_GAME
 #include <irxme.hpp>
@@ -32,10 +34,17 @@ extern "C" {
 #include <thbase.h>
 #include <thsemap.h>
 #include <bdm.h>
+#ifdef OWN_DISK
+#include <atad.h>
+#endif
 }
 
 inline void *operator new(__SIZE_TYPE__, void *p) { return p; }
+#ifdef OWN_DISK
+IRX_ID("hddfs", 1, 1);
+#else
 IRX_ID("irxmefs", 1, 1);
+#endif
 
 constexpr int MAX_FILES = 1024, MAX_OPEN = 8, MAX_DEPTH = 8;
 constexpr u32 CHUNK = 32;            // sectors per transfer, so the game gets its turn
@@ -44,13 +53,11 @@ struct Ent { u32 hash, clus, size, contig; };
 constexpr u32 UNKNOWN = 0xFFFFFFFF;  // a size that hasn't been looked up yet, see size_of()
 static Ent *ents;
 static int n_ents, clash, state;     /* state: 0 not read yet, 1 ready, -1 failed */
-static char root[128] = "/", drive_name[8], partition[33];   /* the last two: any, unless given */
+static char root[128] = "/", partition[33];   /* any, unless given */
 
 /* ---- the device, shared with Neutrino ----------------------------------- */
 static struct block_device *real, proxy;
 static int io_sema, fs_sema;
-static void (*next_connect)(struct block_device *);
-static void (*next_disconnect)(struct block_device *);
 
 static int locked(struct block_device *bd, int wr, u64 sec, void *buf, u16 n)
 {
@@ -64,8 +71,16 @@ static int locked(struct block_device *bd, int wr, u64 sec, void *buf, u16 n)
 static int p_read(struct block_device *bd, u64 s, void *b, u16 n) { return locked(bd, 0, s, b, n); }
 static int p_write(struct block_device *bd, u64 s, const void *b, u16 n) { return locked(bd, 1, s, (void *)b, n); }
 static void p_flush(struct block_device *bd) { (void)bd; WaitSema(io_sema); if (real) real->flush(real); SignalSema(io_sema); }
-static int p_stop(struct block_device *bd) { int r = 0; (void)bd; WaitSema(io_sema); if (real) r = real->stop(real); SignalSema(io_sema); return r; }
+[[maybe_unused]] static int p_stop(struct block_device *bd) { int r = 0; (void)bd; WaitSema(io_sema); if (real) r = real->stop(real); SignalSema(io_sema); return r; }
 
+#ifdef OWN_DISK
+static int ata_read(struct block_device *, u64 sec, void *buf, u16 n) { return sceAtaDmaTransfer(0, buf, (u32)sec, n, ATA_DIR_READ) ? -1 : n; }
+static int ata_write(struct block_device *, u64 sec, const void *buf, u16 n) { return sceAtaDmaTransfer(0, (void *)buf, (u32)sec, n, ATA_DIR_WRITE) ? -1 : n; }
+static void ata_flush(struct block_device *) { sceAtaFlushCache(0); }
+#else
+static char drive_name[8];                   /* any, unless given */
+static void (*next_connect)(struct block_device *);
+static void (*next_disconnect)(struct block_device *);
 static void on_connect(struct block_device *bd)
 {
 	if (real || bd->parNr || (drive_name[0] && strncmp(bd->name, drive_name, strlen(drive_name)))) { next_connect(bd); return; }
@@ -80,6 +95,7 @@ static void on_disconnect(struct block_device *bd)
 	if (!drive_name[0]) next_disconnect(&proxy);             // this would block the game's drive for good
 	WaitSema(io_sema); real = 0; SignalSema(io_sema);
 }
+#endif
 
 /* ---- sectors and clusters ------------------------------------------------ */
 static u32 fat_lba, data_lba, spc, n_clus, root_clus, part;
@@ -536,6 +552,7 @@ static int copy_up(Ent *e, File *to)
 }
 
 /* ---- the "host" device --------------------------------------------------- */
+#ifndef OWN_DISK
 /* The system keeps its list of memory blocks in pages of 256 bytes, for 31 blocks each, and never gives one back. When the
  * list grew while Neutrino's image took up the lower memory, that page stays in the middle of all that is free afterwards.
  * Ratchet & Clank from the hard disk with mods on USB then couldn't get its sound memory and stopped, with 200 KB to spare.
@@ -565,17 +582,20 @@ static void tidy_block_list(void)
 	}
 	CpuResumeIntr(st);
 }
+#endif
 static int fs_start(void)
 {
 	u32 clus, contig = 0, size = 0;
 	int n, i, st, found = 0;
+#ifndef OWN_DISK
 	tidy_block_list();
 	for (i = 0; !real && i < 500; i++) DelayThread(10000);     /* the drive needs a moment */
+#endif
 	if (!real) { printf("[irxmefs] no drive\n"); return -1; }
 	if (mount()) found = find_root(root, &clus, &contig, &size);
 	else {
 		char start[] = "/mods/";
-		for (i = 0; i < 6 && low((u8)root[i]) == start[i]; i++) ;
+		for (i = 0; i < 6 && low((u8)root[i]) == (u8)start[i]; i++) ;
 		const bool in_mods = i == 6;
 		for (n = 0; !found && next_pfs(); n++) {
 			found = find_root(root, &clus, &contig, &size);
@@ -710,6 +730,36 @@ static iop_device_ops_t ops = {
 static iop_device_t dev = { "host", IOP_DT_FS, 1, "Files next to the game", &ops };
 
 /* ---- start --------------------------------------------------------------- */
+#ifdef OWN_DISK
+/* A library without functions, only to tell discfs that it isn't needed. */
+static struct { u32 magic, next; u16 version, mode; char name[8]; u32 end[2]; } sign = { 0x41C00000, 0, 0x101, 0, { 'h', 'd', 'd', 'f', 's' }, {} };
+extern "C" int _start(int argc, char *argv[])
+{
+	irxme::clean_start("hddfs");
+	static block_device disk;
+	iop_sema_t s;
+	ata_devinfo_t *info = sceAtaInit(0);
+	if (!info || !info->exists || info->has_packet) { printf("[hddfs] no hard disk\n"); return MODULE_NO_RESIDENT_END; }
+	if (argc > 1) strncpy(root + 1, argv[1], sizeof(root) - 2);
+	disk.name = (char *)"ata"; disk.sectorSize = 512;
+	disk.read = ata_read; disk.write = ata_write; disk.flush = ata_flush;
+	s.attr = 1; s.option = 0; s.initial = 1; s.max = 1;
+	io_sema = CreateSema(&s);
+	fs_sema = CreateSema(&s);
+	proxy = disk;
+	proxy.read = p_read; proxy.write = p_write; proxy.flush = p_flush;
+	real = &disk;
+	state = fs_start();
+	if (state != 1) {
+		DeleteSema(io_sema); DeleteSema(fs_sema);
+		return MODULE_NO_RESIDENT_END;
+	}
+	DelDrv("host");
+	AddDrv(&dev);
+	RegisterLibraryEntries((irx_export_table *)&sign);
+	return MODULE_RESIDENT_END;
+}
+#else
 /* Library tables are linked in a list: next, caller, version+flags, name[8],
  * then the functions. */
 static u32 *find_library(const char *name)
@@ -741,3 +791,4 @@ extern "C" int _start(int argc, char *argv[])
 	AddDrv(&dev);
 	return MODULE_RESIDENT_END;
 }
+#endif

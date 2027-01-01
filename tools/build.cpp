@@ -205,7 +205,7 @@ static const std::pair<std::map<std::string, Import>, std::map<std::string, Libr
 		t.second["irxme"] = { 1, 1 };
 		const std::regex table(R"(DECLARE_IMPORT_TABLE\((\w+)\s*,\s*(\d+)\s*,\s*(\d+)\))"), function(R"(#define\s+I_\w+\s+DECLARE_IMPORT\((\d+)\s*,\s*(\w+)\))");
 		for (auto h : { "loadcore", "thbase", "thsemap", "thevent", "thmsgbx", "intrman", "sifman", "sifcmd", "modload", "ioman", "stdio", "sysclib", "sysmem",
-		                "vblank", "timrman", "dmacman", "excepman", "heaplib", "libsd", "cdvdman", "loadfile", "xsio2man", "usbd", "iomanX" }) {
+		                "vblank", "timrman", "dmacman", "excepman", "heaplib", "libsd", "cdvdman", "loadfile", "atad", "xsio2man", "usbd", "iomanX" }) {
 			fs::path p = sdk() / "iop/include" / (std::string(h) + ".h");
 			if (!fs::exists(p)) continue;
 			std::string text = load_text(p);
@@ -590,8 +590,11 @@ void build_game(const Entry &e)
 		});
 	if (has_disc_loader(g))
 		start([&] {
-			build_plugin(e, root() / "hw/discfs", b / "disc");
-			place(b / "disc/discfs.irx", d / "disc/discfs.irx");
+			for (std::string driver : { "hddfs", "discfs" }) {
+				build_plugin(e, root() / "hw" / driver, b / "disc");
+				place(b / "disc" / (driver + ".irx"), d / "disc" / (driver + ".irx"));
+			}
+			for (std::string driver : { "dev9", "atad" }) place(sdk() / "iop/irx" / ("ps2" + driver + ".irx"), d / "disc" / (driver + ".irx"));
 		});
 	known_imports();
 	for (auto &j : jobs) j.wait();

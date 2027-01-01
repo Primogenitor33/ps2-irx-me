@@ -54,6 +54,8 @@ int disc_command(std::span<const std::string> arguments);
 // ---- iso.cpp
 bool has_disc_loader(const irxme::Game &);
 void build_disc(const Entry &, const fs::path &image, const fs::path &mods, const fs::path &out);
+fs::path with_core(const Entry &, const fs::path &mods);
+void build_disk(const Entry &, const fs::path &mods, const fs::path &out, u32 gigabytes);
 
 // ---- vfs.cpp
 int vfs_command(std::span<const std::string> arguments);

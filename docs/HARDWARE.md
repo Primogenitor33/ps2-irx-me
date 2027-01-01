@@ -276,10 +276,11 @@ A prototype for the PS2 emulator of a PS3, which has neither `host:` nor Neutrin
 
 - the loader inside the game's program, so no pnach or cheat is needed
 - `DISCFS.IRX` (`hw/discfs`), which makes the mods readable as `host:` through the game's own disc driver
+- `DEV9.IRX`, `ATAD.IRX` and `HDDFS.IRX` (`hw/hddfs`), which do the same for mods on a [PS2 hard disk](#mods-on-a-hard-disk-image)
 - the mods in `mods/<game>`, after the game's files. Those stay where they were.
 
-An image larger than a DVD5 gets a header for a second layer. Nothing can be written: mods can't save settings, and to change mods, build
-the image again. The emulator may know a game by its program, which is a different one now.
+An image larger than a DVD5 gets a header for a second layer. Nothing can be written to the disc: mods can't save settings, and to change
+mods, build the image again. The emulator may know a game by its program, which is a different one now.
 
 What the PS3 Developer wiki says about that emulator (`ps2_netemu`), none of it tried with this yet:
 
@@ -288,11 +289,23 @@ What the PS3 Developer wiki says about that emulator (`ps2_netemu`), none of it 
   Command 0x21 with 0 takes part of that away, and games that load code while running have trouble with it. Sony's own config for Persona
   3 FES (it was sold for the PS3) has that command, so leave it out. The rest of that config fits our program.
 - If hooks still fail, command 0x01 with 0x0E makes the emulator translate everything again when the game reaches an address.
-- It can emulate a PS2 hard disk from a file `IMAGE.DAT`. Byte 0x2C of `ps2bootparam.dat` turns that on and holds its size in GB. Mods could
-  lie there instead of on the disc, `irxmefs` reads that format already.
+- It can emulate a PS2 hard disk from a file `IMAGE.DAT`. Byte 0x2C of `ps2bootparam.dat` turns that on and holds its size in GB. How to set
+  that for an image started by other means than Sony's is still open.
 - Command 0x28 with 0 makes seeking instant. Mods and game files lie far apart on the disc.
 
-`tools/iso.cpp` builds the image. `discfs.irx` holds the disc driver's lock for each read, like the system does for the game. Otherwise the
+### Mods on a hard disk image
+
+    irxme disc hdd p3fes MODS IMAGE.DAT [GB]
+
+makes the image of a PS2 hard disk with the mods in a partition `mods`. Half of its size, 1 to 128 GB, is for them. The disc image looks for
+them there first, and takes the ones on the disc only if there is no disk or it has no mods. So the disc image can be made once, with an empty
+folder as `MODS`, and only the disk changes. Mods can write, the image has an [`overlay.vfs`](#writing-files) of 1 MB unless your folder
+has one.
+
+This only ran in PCSX2, where the file can be chosen as the hard disk in the settings. Build a new image only while nothing uses the
+old one, and note that what mods saved in the old one is lost.
+
+`tools/iso.cpp` builds the disc image, `tools/disk.cpp` the hard disk. `discfs.irx` holds the disc driver's lock for each read, like the system does for the game. Otherwise the
 game's own reading fails when a mod reads at the same moment.
 
 ## Limits
