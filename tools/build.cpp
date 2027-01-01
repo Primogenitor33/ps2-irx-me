@@ -563,6 +563,9 @@ void build_game(const Entry &e)
 		if (g.late_trigger)
 			save(patches / std::format("{:08X}.IrxLoaderLate.pnach", g.crc), make_pnach(g, loader(e, b / "loader_late", { "-DLATE" }), g.late_trigger, "IrxLoaderLate",
 				"Fallback that starts later in the boot. Do not enable together with IrxLoader."));
+		if (has_disc_loader(g))
+			save(d / "disc" / std::format("{:08X}.IrxLoaderDisc.pnach", g.crc), make_pnach(g, loader(e, b / "loader_disc", { "-DDISC" }), g.trigger, "IrxLoaderDisc",
+				"For \"irxme disc build\", not for PCSX2."));
 		if (g.has_neutrino())
 			save(d / "neutrino/config" / std::format("irxme-{}-disc.toml", g.id), make_neutrino_disc(std::format("irxme-{}", g.id))),
 			save(d / "neutrino/config" / std::format("irxme-{}.toml", g.id), make_neutrino(g, loader(e, b / "loader_neutrino", { "-DPRELOADED" })));
@@ -584,6 +587,11 @@ void build_game(const Entry &e)
 		start([&] {
 			build_plugin(e, root() / "hw/irxmefs", b / "neutrino");
 			place(b / "neutrino/irxmefs.irx", d / "neutrino/modules/irxmefs.irx");
+		});
+	if (has_disc_loader(g))
+		start([&] {
+			build_plugin(e, root() / "hw/discfs", b / "disc");
+			place(b / "disc/discfs.irx", d / "disc/discfs.irx");
 		});
 	known_imports();
 	for (auto &j : jobs) j.wait();

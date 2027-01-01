@@ -51,6 +51,10 @@ bool check_game(const irxme::Game &, const fs::path &elf);
 // ---- disc.cpp
 int disc_command(std::span<const std::string> arguments);
 
+// ---- iso.cpp
+bool has_disc_loader(const irxme::Game &);
+void build_disc(const Entry &, const fs::path &image, const fs::path &mods, const fs::path &out);
+
 // ---- vfs.cpp
 int vfs_command(std::span<const std::string> arguments);
 void make_overlay(const fs::path &, u32 kilobytes);

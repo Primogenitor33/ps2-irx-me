@@ -112,6 +112,8 @@ int disc_command(std::span<const std::string> a)
 		auto [image, e] = find(Image(f), a[2]);
 		if (e.folder) fail("that is a folder");
 		save(a[3], image.read(e.sector, e.size));
+	} else if (a.size() == 5 && a[0] == "build") {
+		build_disc(find_game(a[1]), a[2], a[3], a[4]);
 	} else if (a.size() == 2 && a[0] == "entries") {
 		auto f = open(a[1]);
 		Image image(f);
@@ -157,6 +159,7 @@ int disc_command(std::span<const std::string> a)
 	} else {
 		say("irxme disc ls game.iso [FOLDER]                    e.g. DATA.CVM/FIELD/SCRIPT\n"
 		    "irxme disc get game.iso PATH OUT\n"
+		    "irxme disc build GAME game.iso MODS OUT             a disc image with the mods in it, for a PS3\n"
 		    "irxme disc entries game.iso                          Ratchet & Clank: what is where\n"
 		    "irxme disc entry game.iso POSITION OUT               Ratchet & Clank: get one, e.g. 38f6\n"
 		    "irxme disc unwad FILE OUT, irxme disc wad FILE OUT   Ratchet & Clank: unpack, pack\n"

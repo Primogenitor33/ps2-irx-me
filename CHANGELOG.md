@@ -20,6 +20,11 @@
   as they are.
 - A game's colour is `neutrino.accent` in its description.
 
+**Mods on the disc (prototype)**
+
+- `irxme disc build` makes a copy of your disc image that has the mods in it and loads them by itself, meant for a PS3's PS2 emulator. Persona 3
+  FES runs that way in PCSX2, nobody has tried it on a PS3 yet. See "Mods on the disc" in `docs/HARDWARE.md`.
+
 ## 1.1.0
 
 Plugins built for 1.0.0 keep working, with one rare exception, see "Plugins". On a real PS2, replace the launcher and the

@@ -265,6 +265,32 @@ FAT32 hard disk, the smaller USB driver, plugins that load after the game's driv
 If something doesn't work, a [bug report](https://github.com/Primogenitor33/ps2-irx-me/issues) with the console's model number and
 what the TV shows with `screen = log` or `screen = test` helps.
 
+## Mods on the disc
+
+A prototype for the PS2 emulator of a PS3, which has neither `host:` nor Neutrino. So far it only ran in PCSX2, and only with Persona 3 FES.
+
+    irxme build p3fes
+    irxme disc build p3fes game.iso MODS new.iso
+
+`MODS` is the folder you'd have next to the game for PCSX2, with `irxme` and the replaced files in it. The result is a copy of your image, with:
+
+- the loader inside the game's program, so no pnach or cheat is needed
+- `DISCFS.IRX` (`hw/discfs`), which makes the mods readable as `host:` through the game's own disc driver
+- the mods in `mods/<game>`, after the game's files. Those stay where they were.
+
+An image larger than a DVD5 gets a header for a second layer. Nothing can be written: mods can't save settings, and to change mods, build
+the image again. The emulator may know a game by its program, which is a different one now.
+
+What the PS3 Developer wiki says about that emulator (`ps2_netemu`), none of it tried with this yet:
+
+- It only runs image files, and its own image descriptor has an example of 5.3 GB, more than a DVD5.
+- It translates the game's code and may not notice when code changes later, which hooks do. Its command 0x01 with 0x10 makes it start over at
+  an address. That would be the first thing to try if the self-test fails at "HOOK A FUNCTION".
+- Command 0x28 with 0 makes seeking instant. Mods and game files lie far apart on the disc.
+
+`tools/iso.cpp` builds the image. `discfs.irx` holds the disc driver's lock for each read, like the system does for the game. Otherwise the
+game's own reading fails when a mod reads at the same moment.
+
 ## Limits
 
 - Plugins can only write if the mods folder has an [`overlay.vfs`](#writing-files).

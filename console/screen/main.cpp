@@ -23,6 +23,7 @@ static u8 *buffer;                                    // only while testing, a g
 static int line, failed, seconds = 20;
 static u32 text_in_ee;
 static char a_file[64];                                 // one of the replaced files, to see if it is found
+static bool from_disc;                                // started with "disc": the mods are on a disc, where nothing can be written
 static bool only_log;                                 // started with "log": show how loading the real mods went
 static char problems[768], messages[1536];              // whole lines
 static int missed_problems, missed_messages;            // had no room there
@@ -334,13 +335,16 @@ static void run()
 		sprintf(s, "READ 1 MB, %d KB/S", speed);
 		result(ok, s);
 		result(seeking(), "JUMP AROUND IN A FILE");
-		ok = writing(speed);
-		sprintf(s, "WRITE 128 KB, %d KB/S", speed);
-		result(ok, s);
-		result(changing(), "CHANGE AND DELETE A FILE");
-		int n = starts();
-		sprintf(s, n == 1 ? "KEEP IT: FIRST START, NOW TRY AGAIN" : "KEEP IT: START NUMBER %d", n);
-		result(n > 0, s);
+		if (from_disc) result(create("host:console/starts.txt") < 0, "WRITING IS REFUSED");
+		else {
+			ok = writing(speed);
+			sprintf(s, "WRITE 128 KB, %d KB/S", speed);
+			result(ok, s);
+			result(changing(), "CHANGE AND DELETE A FILE");
+			int n = starts();
+			sprintf(s, n == 1 ? "KEEP IT: FIRST START, NOW TRY AGAIN" : "KEEP IT: START NUMBER %d", n);
+			result(n > 0, s);
+		}
 	}
 	line++;
 	sprintf(s, "MEMORY LEFT: IOP %d KB, LARGEST %d KB", (int)QueryTotalFreeMemSize() / 1024, (int)QueryMaxFreeMemSize() / 1024);
@@ -373,6 +377,7 @@ IRXME_PLUGIN("screen", 1, 0)
 {
 	for (int i = 1; i < argc; i++) if (!strncmp(argv[i], "wait=", 5)) seconds = strtol(argv[i] + 5, nullptr, 10);
 		else if (!strncmp(argv[i], "file=", 5)) strncpy(a_file, argv[i] + 5, sizeof(a_file) - 1);          // argv is gone after this
+		else if (!strcmp(argv[i], "disc")) from_disc = true;
 		else if (!strcmp(argv[i], "log")) { only_log = true; on_message(remember); }
 	if (!only_log && !(buffer = static_cast<u8 *>(AllocSysMemory(0, BLOCK, nullptr)))) return MODULE_NO_RESIDENT_END;
 	return on_loaded(run) < 0 ? MODULE_NO_RESIDENT_END : MODULE_RESIDENT_END;
