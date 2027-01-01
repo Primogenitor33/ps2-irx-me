@@ -40,7 +40,7 @@ fs::path Tests::host(std::string_view plugins, const std::vector<std::string> &f
 	fs::path d = temporary_folder();
 	fs::copy(dist / "next_to_game", d, fs::copy_options::recursive);
 	fs::copy(build / "test/ramplug.ram", d / folder);
-	for (auto p : { "testplug", "anyplug", "bigplug", "lateplug" }) fs::copy(build / "test" / (std::string(p) + ".irx"), d / folder);
+	for (auto p : { "testplug", "anyplug", "bigplug", "lateplug", "meetplug" }) fs::copy(build / "test" / (std::string(p) + ".irx"), d / folder);
 	fs::copy(build / "test/wrong/template.irx", d / folder / "wrong.irx");
 	save(d / folder / "plugins.txt", plugins);
 	for (auto &f : files) save(d / f, std::string_view("x"));
@@ -171,6 +171,15 @@ static void general_tests(Tests &t)
 	t.expect("its stack is always aligned too", m.ee.unaligned.empty());
 	m = simulate(t.host("template.irx\n" + ramplug + "anyplug.irx\n" + ramplug), "ram");
 	t.expect("the same one twice, next to others", ram(m, 2), m.log + text(m.calls));
+	bool met = true;
+	for (bool first : { false, true }) {
+		m = simulate(t.host(first ? "meetplug.irx\n" + ramplug : ramplug + "meetplug.irx\n"), "ram");
+		met = met && ram(m, 1) && contains(m.log, "[meet] sees 12") && contains(m.log, "[ram] sees 5");
+	}
+	t.expect("an .irx and a plugin in main RAM find each other, in any order", met, m.log);
+	const Machine alone = simulate(t.host("meetplug.irx\n"), "ram");
+	m = simulate(t.host(ramplug), "ram");
+	t.expect("and notice if the other isn't there", contains(alone.log, "[meet] sees -1") && contains(m.log, "[ram] sees -1"), alone.log + m.log);
 	d = t.host(ramplug + "anyplug.irx\n");
 	const fs::path file = d / t.folder / "ramplug.ram";
 	const Bytes good = load(file);

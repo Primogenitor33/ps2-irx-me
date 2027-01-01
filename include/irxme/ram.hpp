@@ -7,7 +7,7 @@ namespace irxme {
 constexpr unsigned int RAM_MAGIC = 0x314D4152;     // "RAM1"
 
 struct RamFile {                                   // then: image, patches, relocations
-	unsigned int magic, api;                       // api: number of functions in RamApi the plugin was built with
+	unsigned int magic, api;                       // api: how many of the functions in RamApi the plugin needs
 	char game[24];                                 // empty: any game
 	unsigned int image, memory;                    // bytes in the file, and in memory with zeroed variables
 	unsigned int patches;                          // bytes: {address, bytes, words...}..., 0, 0
@@ -35,8 +35,14 @@ struct RamApi {                                    // what the agent offers. Onl
 	unsigned int (*find)(unsigned int from, unsigned int to, const void *pattern, unsigned int count);
 	void (*write_code)(unsigned int to, const void *from, unsigned int bytes);
 	void (*file)(FileRequest *);
+	int (*publish)(const char *name, unsigned int at);
+	unsigned int (*published)(const char *name);
 };
 constexpr unsigned int RAM_API = sizeof(RamApi) / sizeof(void *);
+// What every core has. A plugin that uses more says so with a symbol, irxme_ram_api_<number>, and
+// then needs a newer core. The others keep working with an old one.
+constexpr unsigned int RAM_API_FIRST = 4;
+constexpr int PUBLISHED_NAME = 24, MAX_PUBLISHED = 64;   // with the NUL
 
 struct RamInfo {                                   // in the plugin. Pointers are 32 bits wide everywhere
 	const RamApi *api;                             // filled in by the agent

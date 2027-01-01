@@ -75,6 +75,22 @@ template <int N> u32 find(u32 from, u32 to, const Pattern (&pattern)[N]) { retur
 inline void write_code(u32 to, const void *from, u32 bytes) { irxme_ram_info.api->write_code(to, from, bytes); }
 template <int N> void write_code(u32 to, const u32 (&words)[N]) { write_code(to, words, sizeof(words)); }
 
+// For plugins that work together: one gives something a name, others look it up. An .irx can do both too.
+//   publish("mymod.state", &state);                 up to 23 characters, a plain text like this. ERR_BUSY: the name is taken
+//   if (auto *s = published<State>("mymod.state"))  nullptr: that plugin isn't there, or not yet
+// Plugins load in the order of plugins.txt, so look in IRXME_EVERY_FRAME or in a hook: all are there by then.
+#define IRXME_NEEDS_API_6 asm(".weak irxme_ram_api_6\n .set irxme_ram_api_6, 1")
+inline int publish(const char *name, const volatile void *what)
+{
+	IRXME_NEEDS_API_6;
+	return irxme_ram_info.api->publish(name, reinterpret_cast<u32>(what));
+}
+template <class T> T *published(const char *name)
+{
+	IRXME_NEEDS_API_6;
+	return reinterpret_cast<T *>(irxme_ram_info.api->published(name));
+}
+
 // Files next to the game, or in the mods folder on a console (saving needs an overlay.vfs there).
 //
 //   static File file;                             has to stay where it is until busy() is false

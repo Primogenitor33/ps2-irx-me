@@ -426,7 +426,33 @@ static void ram_file(FileRequest *r)
 	irq_restore(st);
 	if (problem) { r->result = problem; r->state = FILE_DONE; }
 }
-static const RamApi ram_api{ ram_print, look_for, ram_write_code, ram_file };
+/* ---- addresses with a name, so that plugins find each other --------------- */
+struct Published { const char *name; u32 at; };               /* there is no room for the names here, they stay with the plugin */
+static Published names[MAX_PUBLISHED];
+static int n_names;                                          /* entries never go away, so looking needs no lock */
+static u32 published(const char *name)
+{
+	for (int i = 0; i < n_names; i++)
+		for (int k = 0; names[i].name[k] == name[k]; k++) if (!name[k]) return names[i].at;
+	return 0;
+}
+static int publish(const char *name, u32 at)
+{
+	int length = 0, r = 0;
+	while (length < PUBLISHED_NAME && name[length]) length++;
+	if (!length || length == PUBLISHED_NAME || !at) return ERR_ARG;
+	const u32 st = irq_off();
+	if (u32 before = published(name)) r = before == at ? 0 : ERR_BUSY;
+	else if (n_names == MAX_PUBLISHED) r = ERR_FULL;
+	else {
+		names[n_names] = { name, at };
+		asm volatile("" ::: "memory");
+		n_names++;
+	}
+	irq_restore(st);
+	return r;
+}
+static const RamApi ram_api{ ram_print, look_for, ram_write_code, ram_file, publish, published };
 static RamInfo *ram_frames;
 
 static void do_relocate(u32 image, u32 list, u32 count)
@@ -509,6 +535,15 @@ static void do_request(int c, u32 stack)
 	case OP_PLACE:
 		r[0] = do_place((const u32 *)a[0]);
 		break;
+	case OP_PUBLISH:
+		r[0] = publish((const char *)a[0], a[1]);
+		break;
+	case OP_PUBLISHED: {
+		char name[PUBLISHED_NAME];
+		iop_copy(a[0], (u32)name, sizeof(name), 0);
+		r[0] = published(name);
+		break;
+	}
 	case OP_ATTACH:
 		r[0] = do_attach((RamInfo *)a[0]);
 		break;

@@ -5,10 +5,10 @@
 using u8 = unsigned char; using u16 = unsigned short; using u32 = unsigned int; using u64 = unsigned long long;
 using s8 = signed char; using s16 = short; using s32 = int; using s64 = long long;
 
-// Which block (64 KB, or 16 KB in games with little memory) at the top of the
-// plugin memory this payload lives in: 0, 1,
-// 2... Plugins used together need different ones. Or give an exact address. The
-// build looks for these two, so write plain numbers. Without either it is slot 0.
+// Not needed: without them, install() puts the code wherever there is room. They are for
+// code that has to know its address when it is built. SLOT: a block (64 KB, or 16 KB in games with little
+// memory) at the top of the plugin memory: 0, 1, 2... Plugins used together need
+// different ones. ADDRESS: an exact one. The build looks for these two, so write plain numbers.
 #define IRXME_EE_SLOT(number)
 #define IRXME_EE_ADDRESS(address)
 
@@ -62,7 +62,8 @@ using s8 = signed char; using s16 = short; using s32 = int; using s64 = long lon
 #define IRXME_PATCH(addr, text) \
 	asm(".section .at." #addr ", \"ax\"\n .set push\n .set noreorder\n .set noat\n" text "\n .set pop\n .text\n")
 // Variables at exactly the start of the payload, so their addresses are plain
-// constants. Needed when lui and its partner sit in different patches:
+// constants. Needed when lui and its partner sit in different patches. Only with
+// IRXME_EE_SLOT or IRXME_EE_ADDRESS, without either it is slot 0:
 //   IRXME_FIRST_VARIABLES("count = " IRXME_EE_BASE_TEXT "\n .word 0");
 //   " lui $2, " HI(count) "\n lw $3, " LO(count) "($2)\n"
 #define IRXME_EE_BASE_TEXT IRXME_STR(IRXME_EE_BASE)

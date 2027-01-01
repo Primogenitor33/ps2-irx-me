@@ -41,7 +41,7 @@ uncached mirrors, the scratchpad and the hardware registers.
 | `int reserve(u32 addr, u32 size)` | Claim a fixed range. `ERR_FULL` if any of it is taken |
 | `int free(u32 addr)` | Release a block from either |
 
-`game.heap_end() - game.heap()` bytes in total (959 KB in Persona 3 FES, 363 KB in Ratchet & Clank). The core takes
+`game.heap_end() - game.heap()` bytes in total (955 KB in Persona 3 FES, 359 KB in Ratchet & Clank). The core takes
 some of it when plugins need more hooks, see [Limits](#limits).
 
 ## Calling game functions
@@ -120,8 +120,21 @@ continues.
 
 ## Installing EE code
 
-`int install(const Payload &p)` reserves the memory, uploads the code, then applies the in-place
-edits. Always called as `install(ee::payload)`, with `ee.hpp` from the build.
+`int install(Payload &p)` finds a place in the memory for plugins, uploads the code, then applies the in-place
+edits. Always called as `install(ee::payload)`, with `ee.hpp` from the build. `ERR_FULL` if there is no room.
+
+The addresses `ee::name` are known after that. They can be used like a `u32`, but not in a `constexpr`, or before `install()`. For `printf`
+write `u32(ee::name)`.
+
+## Plugins that work together
+
+| Function | |
+|---|---|
+| `int publish(const char *name, u32 ee_addr)` | Gives an address a name, up to 23 characters. `ERR_BUSY` if another plugin has that name, `ERR_FULL` after 64 names |
+| `u32 published(const char *name)` | The address, or 0 if no plugin has published that name |
+
+Look in `on_loaded()` or later: every plugin is there by then, whatever the order in `plugins.txt`. See
+[Find another plugin](PLUGIN_GUIDE.md#find-another-plugin). Needs version 1.2.0 of the core.
 
 ## Diagnostics
 
@@ -158,7 +171,7 @@ edits. Always called as `install(ee::payload)`, with `ee.hpp` from the build.
 | `ERR_LINK` | The EE side has given up. No further call will work |
 | `ERR_ARG` | Bad argument |
 | `ERR_FULL` | Out of hooks, blocks or memory, or the range is taken |
-| `ERR_BUSY` | Another hook sits on top |
+| `ERR_BUSY` | Another hook sits on top, or the name is taken |
 
 ## Plugins in main RAM
 
@@ -175,6 +188,8 @@ there as well, except `IRXME_EE_SLOT`, `IRXME_EE_ADDRESS`, `IRXME_EXPORT` and `I
 | `print(format, ...)` | To the log. `%d %u %x %c %s`, with a width such as `%08x`. No floats |
 | `find(from, to, pattern)` | As above |
 | `write_code(addr, words)` | Change the game's instructions |
+| `publish("name", &thing)` | Lets other plugins find it. The results are [as above](#plugins-that-work-together) |
+| `published<Type>("name")` | A pointer to it, or `nullptr`. Look in `IRXME_EVERY_FRAME` or in a hook, not in `IRXME_RAM_PLUGIN`, where later plugins are still missing |
 | `File f; f.save("mymod/a.bin", &data, bytes)` | Write a file next to the game, or into the [`overlay.vfs`](HARDWARE.md#writing-files) of a console. Folders are made as needed. The game goes on meanwhile |
 | `f.load("mymod/a.bin", &data, room)` | The same for reading |
 | `f.busy()`, `f.result` | Until `busy()` is false, `f` and the data must stay where they are. Then `result` is the number of bytes, or negative. Nothing is read or written before the game has started, so ask in a later frame |
@@ -192,5 +207,5 @@ A hook that can't be placed is reported in the log. Hooks can't be removed again
 | `IRXME_EXPORT` | In front of a function: `main.cpp` can use it as `ee::name` |
 | `IRXME_SHARED(type, name);` | The same for a variable |
 | `IRXME_REPLACE(addr, type, value);` | Replace one word of the game. `addr` is eight hex digits without `0x` |
-| `IRXME_EE_SLOT(n)`, `IRXME_EE_ADDRESS(addr)` | Where the code will live |
+| `IRXME_EE_SLOT(n)`, `IRXME_EE_ADDRESS(addr)` | A fixed place for the code. Only needed with `IRXME_FIRST_VARIABLES` |
 | `IRXME_CODE`, `IRXME_PATCH`, `IRXME_FIRST_VARIABLES`, `HI`, `LO` | Assembly, see [Port a pnach](PORTING_PNACH.md) |

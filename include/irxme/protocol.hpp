@@ -41,6 +41,8 @@ enum Op : unsigned int {
 	OP_RELOCATE,                                  // a0=image a1=iop RamRelocation[] a2=count
 	OP_PLACE,                                     // a0=list of patches in EE memory or 0. Also flushes the caches
 	OP_ATTACH,                                    // a0=RamInfo of a plugin that is ready to run
+	OP_PUBLISH,                                   // a0=ee name, which stays there a1=ee address
+	OP_PUBLISHED,                                 // a0=iop name -> r0=ee address or 0
 };
 
 // Every API call returns these as negative ints.
@@ -50,7 +52,7 @@ enum Error : int {
 	ERR_LINK = -0x7003,                           // EE side is gone
 	ERR_ARG = -0x7004,
 	ERR_FULL = -0x7005,                           // out of hooks / memory
-	ERR_BUSY = -0x7006,                           // someone hooked on top, hook only muted
+	ERR_BUSY = -0x7006,                           // someone hooked on top, hook only muted. Or the name is taken
 };
 
 constexpr unsigned int FRAME_SCRATCH = 512;

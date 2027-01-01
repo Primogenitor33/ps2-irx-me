@@ -12,7 +12,7 @@ static void report(void *)
 IRXME_PLUGIN("ee_payload", 1, 0)
 {
 	if (install(ee::payload) < 0) {
-		printf("[ee_payload] memory range taken, choose another IRXME_EE_SLOT\n");
+		printf("[ee_payload] not enough main RAM for plugins is left\n");
 		return MODULE_NO_RESIDENT_END;
 	}
 	if (hook_native(game.any_module_load(), ee::my_load, ee::original_load_slot) >= 0)

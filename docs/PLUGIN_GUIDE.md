@@ -138,7 +138,7 @@ thousand times per frame.
 
 A console has little IOP memory left once a game runs: about 150 KB in Ratchet & Clank from disc. Main RAM has much
 more room, so if your plugin mainly changes what the game does, let it live there. It takes **no IOP memory at all**,
-its hooks cost little, and it needs no `IRXME_EE_SLOT`: the loader finds a place for it.
+and its hooks cost little.
 
 ```bash
 cp -r plugins/ram_template plugins/mymod
@@ -181,6 +181,33 @@ It runs on the EE, so game memory is yours to use directly: `IRXME_VARIABLE(int,
 next section apply too. It can [load and save files](API.md#plugins-in-main-ram). What it can't do: start IOP threads, or use the IOP side of the SDK. Those need
 an `.irx`. All functions are in the [API reference](API.md#plugins-in-main-ram).
 
+## Find another plugin
+
+Plugins have no fixed address, so one that wants to be found gives a part of its memory a name:
+
+```cpp
+publish("mymod.state", ee::state);            // .irx, after install()
+publish("mymod.state", &state);               // .ram, in IRXME_RAM_PLUGIN
+```
+
+Others ask for it once all plugins are loaded. Then the order in `plugins.txt` doesn't matter, and 0 means it isn't there:
+
+```cpp
+static void everyone_is_here()                // .irx, with on_loaded(everyone_is_here)
+{
+	put(ee::other_state, published("mymod.state"));     // for the EE code
+}
+
+IRXME_EVERY_FRAME                             // .ram, here or in a hook
+{
+	State *s = published<State>("mymod.state");
+	if (s) s->wanted = 1;
+}
+```
+
+Put your mod's name in front, and a version number first in the structure if it may change. Both plugins have to agree on what is there.
+A program outside the PS2 can't ask, so what it reads still needs a fixed address, or a mark to search for.
+
 ## EE code
 
 Code that runs on the EE, inside the game, at full speed. Put it in a folder called `ee` in your
@@ -190,8 +217,6 @@ plugin:
 ```cpp
 // ee/payload.cpp
 #include <irxme_ee.hpp>
-
-IRXME_EE_SLOT(1)
 
 IRXME_FUNCTION(int, game_printf, 0x00541760, const char *, ...);   // a game function
 IRXME_ORIGINAL(void *, original_open, const char *, void *, int);  // the hooked original
@@ -204,7 +229,8 @@ IRXME_EXPORT void *my_open(const char *name, void *dir, int mode)  // this too
 }
 ```
 
-The build creates `ee.hpp` with the code and the address of everything shared:
+The build creates `ee.hpp` with the code and everything shared. `install()` puts the code wherever there is room, so
+the addresses are known after it:
 
 ```cpp
 // main.cpp
@@ -214,10 +240,8 @@ hook_native(p3f::cvFsOpen, ee::my_open, ee::original_open_slot);
 u32 n = get<u32>(ee::opened);
 ```
 
-`IRXME_EE_SLOT` says which block at the top of the plugin memory it will live in (64 KB each, 16 KB in games
-with little memory, such as Ratchet & Clank): 0, 1, 2 and
-so on, different for every plugin used together. The `ee_payload` example uses 0. For a larger
-payload, give an exact address with `IRXME_EE_ADDRESS(0x...)` instead.
+Older plugins choose a fixed place with `IRXME_EE_SLOT(n)` or `IRXME_EE_ADDRESS(0x...)`, and two with the same one can't be used together.
+To change that, take the line out and build again. List plugins that still have one before all others.
 
 Two rules:
 

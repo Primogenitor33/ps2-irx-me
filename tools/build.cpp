@@ -1,6 +1,7 @@
 // Compiles and links everything that runs on the PS2.
 #include "tool.hpp"
 #include <irxme/ram.hpp>
+#include <irxme/payload.hpp>
 #include <functional>
 #include <algorithm>
 #include <future>
@@ -281,76 +282,9 @@ static std::vector<fs::path> sources(const fs::path &folder)
 	std::ranges::sort(v);
 	return v;
 }
-static u32 payload_address(const Entry &e, const std::vector<fs::path> &files, const std::string &name)
-{
-	const std::regex slot(R"((?:^|\n)\s*IRXME_EE_SLOT\((\d+)\))"), exact(R"((?:^|\n)\s*IRXME_EE_ADDRESS\((0[xX][0-9a-fA-F]+)\))");
-	std::smatch m;
-	u32 number = 0;
-	for (auto &f : files) {
-		std::string text = load_text(f);
-		if (std::regex_search(text, m, exact)) return static_cast<u32>(std::stoul(m[1], nullptr, 16));
-		if (std::regex_search(text, m, slot)) number = static_cast<u32>(std::stoul(m[1]));
-	}
-	const u32 slot_size = e.game.ee_slot();
-	u32 a = (e.game.heap_end() & ~(slot_size - 1)) - (number + 1) * slot_size;
-	if (a < e.game.heap()) fail("{}: IRXME_EE_SLOT({}) is outside the plugin memory of {}", name, number, e.game.id);
-	return a;
-}
-static void payload(const Entry &e, const std::vector<fs::path> &files, const fs::path &work, const std::string &name)
-{
-	u32 base = payload_address(e, files, name);
-	Words link_command = GAME_LD;
-	std::set<std::string> patches;
-	for (auto &f : files) {
-		fs::path o = work / ("ee_" + f.stem().string() + ".o");
-		compile_for_game(e, f, o, { std::format("-DIRXME_EE_BASE={:#x}", base) });
-		for (auto &s : Elf(load(o)).sections) if (s.name.starts_with(".at.")) patches.insert(s.name);
-		link_command.push_back(o.string());
-	}
-	std::string script = std::format("SECTIONS {{\n\t. = {:#x};\n\t.text : {{ *(.first) {} *(.bss .bss.* .sbss* COMMON) . = ALIGN(16); }}\n", base, CONTENT);
-	for (auto &p : patches) script += std::format("\t{0} 0x{1} : {{ *({0}) }}\n", p, p.substr(4));
-	Elf elf = link(link_command, script + DISCARD + "}\n", work / "payload.elf");
-
-	const Elf::Section *text = elf.section(".text");
-	Bytes image = text ? elf.contents(*text) : Bytes{};
-	for (std::size_t i = 0; i + 4 <= image.size(); i += 4)
-		if (u32 w = at<u32>(image, i); w >> 16 == 0x27BD && w % 16)
-			say("warning: {}: $sp is changed by {} at {:08X}. Anything but a multiple of 16 can freeze the game", name, static_cast<std::int16_t>(w), base + i);
-	save(work / "payload.bin", image.empty() ? Bytes(16) : image);
-	std::string words;
-	u32 previous_end = 0;
-	for (auto &p : patches) {
-		auto *s = elf.section(p);
-		if (!s || !s->size) continue;
-		if (s->address % 4 || s->size % 4) fail("{}: patch {} must consist of whole words", name, p.substr(4));
-		if (s->address < previous_end) fail("{}: patches overlap at {:08X}", name, s->address);
-		previous_end = s->address + s->size;
-		words += std::format("\t{:#010x}, {},", s->address, s->size);
-		Bytes b = elf.contents(*s);
-		for (std::size_t i = 0; i < b.size(); i += 4) words += std::format(" {:#010x},", at<u32>(b, i));
-		words += "\n";
-	}
-	std::string names;
-	for (auto &s : elf.symbols)
-		if (s.global() && s.section && s.section != 0xfff1 && !s.name.starts_with("_") && !s.name.starts_with("irxme_replace_") && s.name.find('.') == std::string::npos)
-			names += std::format("inline constexpr u32 {} = {:#010x};\n", s.name, s.value);
-	save(work / "ee.hpp", std::format(R"(// Generated from the plugin's ee folder.
-#pragma once
-#include <irxme.hpp>
-namespace ee {{
-alignas(16) inline constexpr unsigned char image[] = {{
-#embed "payload.bin"
-}};
-alignas(4) inline constexpr unsigned int patches[] = {{    // address, bytes, words...
-{}	0, 0 }};
-inline constexpr irxme::Payload payload{{ {:#010x}, {}, image, patches }};
-{}}}
-)", words, base, image.size(), names));
-}
-// ---- plugins that live in main RAM ------------------------------------------------
-// The core puts them wherever there is room, so the file says which words depend on
-// that. The linker keeps its own list, and to be sure that ours is right, the plugin
-// is linked for a second address and compared with what the core would make of it.
+// EE code goes wherever there is room, so its file says which words depend on
+// that. The linker keeps its own list, and to be sure that ours is right, the code
+// is linked for a second address and compared with what would be made of it.
 static std::vector<irxme::RamRelocation> relocations(const Elf &elf, const std::string &name, u32 base, const std::function<u32(u32)> &place)
 {
 	std::vector<irxme::RamRelocation> out;
@@ -384,6 +318,124 @@ static std::vector<irxme::RamRelocation> relocations(const Elf &elf, const std::
 	}
 	return out;
 }
+// Appends the edits of the game: {address, bytes, words...}... Returns where each word of them went.
+static std::map<u32, u32> add_patches(const Elf &elf, const std::set<std::string> &patches, const std::string &name, Bytes &file)
+{
+	std::map<u32, u32> moved;                                 // address in the game -> offset in the file
+	auto number = [&](u32 v) { for (int i = 0; i < 4; i++) file.push_back(static_cast<u8>(v >> 8 * i)); };
+	u32 previous_end = 0;
+	for (auto &p : patches) {
+		auto *s = elf.section(p);
+		if (!s || !s->size) continue;
+		if (s->address % 4 || s->size % 4) fail("{}: patch {} must consist of whole words", name, p.substr(4));
+		if (s->address < previous_end) fail("{}: patches overlap at {:08X}", name, s->address);
+		previous_end = s->address + s->size;
+		number(s->address); number(s->size);
+		for (u32 i = 0; i < s->size; i += 4) moved[s->address + i] = static_cast<u32>(file.size()) + i;
+		Bytes b = elf.contents(*s);
+		file.insert(file.end(), b.begin(), b.end());
+	}
+	return moved;
+}
+// The address the plugin asks for, or 0: install() finds a place then.
+static u32 payload_address(const Entry &e, const std::vector<fs::path> &files, const std::string &name)
+{
+	const std::regex slot(R"((?:^|\n)\s*IRXME_EE_SLOT\((\d+)\))"), exact(R"((?:^|\n)\s*IRXME_EE_ADDRESS\((0[xX][0-9a-fA-F]+)\))");
+	std::smatch m;
+	u32 number = 0;
+	bool fixed = false;
+	for (auto &f : files) {
+		std::string text = load_text(f);
+		if (std::regex_search(text, m, exact)) return static_cast<u32>(std::stoul(m[1], nullptr, 16));
+		if (std::regex_search(text, m, slot)) { number = static_cast<u32>(std::stoul(m[1])); fixed = true; }
+		fixed |= text.contains("IRXME_FIRST_VARIABLES") || text.contains("IRXME_EE_BASE");      // needs the address when it is built
+	}
+	if (!fixed) return 0;
+	const u32 slot_size = e.game.ee_slot();
+	u32 a = (e.game.heap_end() & ~(slot_size - 1)) - (number + 1) * slot_size;
+	if (a < e.game.heap()) fail("{}: IRXME_EE_SLOT({}) is outside the plugin memory of {}", name, number, e.game.id);
+	return a;
+}
+// The list for move_code(), from offsets in the image.
+static std::vector<u16> moves(std::vector<irxme::RamRelocation> list, const std::string &name)
+{
+	std::ranges::sort(list, {}, &irxme::RamRelocation::where);
+	std::vector<u16> out;
+	u32 last = 0, previous = ~0u;
+	for (auto &r : list) {
+		const u32 word = r.where / 4, kind = r.where & 3;
+		if (word == previous) fail("{}: internal error, two relocations at {:08X}", name, word * 4);
+		previous = word;
+		for (; word - last >= irxme::MOVE_FAR; last += irxme::MOVE_FAR) out.push_back(irxme::MOVE_ON);
+		const u32 k = kind == irxme::RAM_WORD ? irxme::MOVE_WORD : kind == irxme::RAM_JUMP ? irxme::MOVE_JUMP : kind == irxme::RAM_LOW ? irxme::MOVE_LOW : irxme::MOVE_HIGH;
+		out.push_back(static_cast<u16>((word - last) << 2 | k));
+		if (k == irxme::MOVE_HIGH) out.push_back(static_cast<u16>(r.target));
+		last = word;
+	}
+	out.push_back(irxme::MOVE_END);
+	return out;
+}
+static void payload(const Entry &e, const std::vector<fs::path> &files, const fs::path &work, const std::string &name)
+{
+	const u32 fixed = payload_address(e, files, name);
+	Words objects;
+	std::set<std::string> patches;
+	u32 align = 64;                                          // a cache line, so that DMA is possible
+	for (auto &f : files) {
+		fs::path o = work / ("ee_" + f.stem().string() + ".o");
+		// The name shows up in the linker's message if a header uses the address after all.
+		compile_for_game(e, f, o, { fixed ? std::format("-DIRXME_EE_BASE={:#x}", fixed) : "-DIRXME_EE_BASE=this_needs_IRXME_EE_SLOT" });
+		for (auto &s : Elf(load(o)).sections) {
+			if (s.name.starts_with(".at.")) patches.insert(s.name);
+			else if (s.flags & 2) align = std::max(align, static_cast<u32>(s.align));
+		}
+		objects.push_back(o.string());
+	}
+	struct Linked { Elf elf; Bytes file; u32 size; std::vector<irxme::RamRelocation> list; };
+	auto build = [&](u32 base, const char *which) {
+		std::string script = std::format("SECTIONS {{\n\t. = {:#x};\n\t.text : {{ *(.first) {} *(.bss .bss.* .sbss* COMMON) . = ALIGN(16); }}\n", base, CONTENT);
+		for (auto &p : patches) script += std::format("\t{0} 0x{1} : {{ *({0}) }}\n", p, p.substr(4));
+		Linked l{ link(GAME_LD + Words{ "--emit-relocs" } + objects, script + DISCARD + "}\n", work / (std::string(which) + ".elf")), {}, 0, {} };
+		if (const Elf::Section *text = l.elf.section(".text")) l.file = l.elf.contents(*text);
+		l.size = static_cast<u32>(l.file.size());
+		auto moved = add_patches(l.elf, patches, name, l.file);
+		for (int i = 0; i < 8; i++) l.file.push_back(0);
+		if (!fixed) l.list = relocations(l.elf, name, base, [&](u32 a) { return moved.contains(a) ? moved[a] : a - base; });
+		return l;
+	};
+	Linked a = build(fixed, "payload");
+	for (std::size_t i = 0; i + 4 <= a.size; i += 4)
+		if (u32 w = at<u32>(a.file, i); w >> 16 == 0x27BD && w % 16)
+			say("warning: {}: $sp is changed by {} at {:08X}. Anything but a multiple of 16 can freeze the game", name, static_cast<std::int16_t>(w), fixed + i);
+	std::vector<u16> list{ irxme::MOVE_END };
+	if (!fixed) {
+		const u32 other = 0x01A38000 & ~(align - 1);           // its low half rounds the upper one
+		list = moves(a.list, name);
+		Bytes again = a.file;
+		irxme::move_code(again.data(), list.data(), other);
+		if (again != build(other, "check").file) fail("{}: internal error, the code would not work at another address", name);
+	}
+	save(work / "payload.bin", a.file);
+	const Elf::Section *text = a.elf.section(".text");
+	std::string names, words;
+	for (auto &s : a.elf.symbols)
+		if (s.global() && s.section && s.section != 0xfff1 && !s.name.starts_with("_") && !s.name.starts_with("irxme_replace_") && s.name.find('.') == std::string::npos)
+			names += !fixed && text == &a.elf.sections.at(s.section) ? std::format("inline constexpr irxme::Placed<payload> {}{{ {:#x} }};\n", s.name, s.value)
+			                                                       : std::format("inline constexpr u32 {} = {:#010x};\n", s.name, s.value);
+	for (u16 m : list) words += std::format("{}{},", words.size() % 120 > 110 ? "\n" : " ", m);
+	save(work / "ee.hpp", std::format(R"(// Generated from the plugin's ee folder.
+#pragma once
+#include <irxme.hpp>
+namespace ee {{
+alignas(16) inline constinit unsigned char image[] = {{
+#embed "payload.bin"
+}};
+inline constexpr unsigned short moves[] = {{{} }};
+inline constinit irxme::Payload payload{{ {:#x}, {}, {}, image, moves }};
+{}}}
+)", words, fixed, a.size, align, names));
+}
+// ---- plugins that live in main RAM ------------------------------------------------
 static void relocate(Bytes &image, u32 base, const std::vector<irxme::RamRelocation> &list)
 {
 	for (auto &r : list) {
@@ -415,7 +467,7 @@ static fs::path build_ram(const Entry &e, const std::vector<fs::path> &files, co
 		}
 		objects.push_back(o.string());
 	}
-	struct Linked { Bytes file; u32 image, memory, patches; std::vector<irxme::RamRelocation> list; u32 info; };
+	struct Linked { Bytes file; u32 image, memory, patches; std::vector<irxme::RamRelocation> list; u32 info, api; };
 	auto build = [&](u32 base, const char *which) {
 		std::string script = std::format("SECTIONS {{\n\t. = {:#x};\n\t.text : {{ {} . = ALIGN(16); __image_end = .; *(.bss .bss.* .sbss* COMMON) . = ALIGN(16); }}\n", base, CONTENT);
 		for (auto &p : patches) script += std::format("\t{0} 0x{1} : {{ *({0}) }}\n", p, p.substr(4));
@@ -430,24 +482,13 @@ static fs::path build_ram(const Entry &e, const std::vector<fs::path> &files, co
 		for (std::size_t i = 0; i + 4 <= l.file.size(); i += 4)
 			if (u32 w = at<u32>(l.file, i); w >> 16 == 0x27BD && w % 16)
 				say("warning: {}: $sp is changed by {}. Anything but a multiple of 16 can freeze the game", name, static_cast<std::int16_t>(w));
-		std::map<u32, u32> moved;                             // address in the game -> offset in the file
-		auto number = [&](u32 v) { for (int i = 0; i < 4; i++) l.file.push_back(static_cast<u8>(v >> 8 * i)); };
-		u32 previous_end = 0;
-		for (auto &p : patches) {
-			auto *s = elf.section(p);
-			if (!s || !s->size) continue;
-			if (s->address % 4 || s->size % 4) fail("{}: patch {} must consist of whole words", name, p.substr(4));
-			if (s->address < previous_end) fail("{}: patches overlap at {:08X}", name, s->address);
-			previous_end = s->address + s->size;
-			number(s->address); number(s->size);
-			for (u32 i = 0; i < s->size; i += 4) moved[s->address + i] = static_cast<u32>(l.file.size()) + i;
-			Bytes b = elf.contents(*s);
-			l.file.insert(l.file.end(), b.begin(), b.end());
-		}
-		if (!moved.empty()) { number(0); number(0); }
+		auto moved = add_patches(elf, patches, name, l.file);
+		if (!moved.empty()) l.file.resize(l.file.size() + 8);
 		l.patches = static_cast<u32>(l.file.size()) - l.image;
 		l.list = relocations(elf, name, base, [&](u32 a) { return moved.contains(a) ? moved[a] : a - base; });
 		l.info = elf.symbol("irxme_ram_info") - base;
+		l.api = irxme::RAM_API_FIRST;
+		for (auto &s : elf.symbols) if (s.name.starts_with("irxme_ram_api_")) l.api = std::max(l.api, static_cast<u32>(std::stoul(s.name.substr(14))));
 		return l;
 	};
 	const Linked a = build(0x00912340, "ram"), b = build(0x01A3FFC0, "check");
@@ -456,7 +497,7 @@ static fs::path build_ram(const Entry &e, const std::vector<fs::path> &files, co
 	if (again != b.file || a.memory != b.memory) fail("{}: internal error, the plugin would not work at another address", name);
 
 	irxme::RamFile h{};
-	h.magic = irxme::RAM_MAGIC; h.api = irxme::RAM_API;
+	h.magic = irxme::RAM_MAGIC; h.api = a.api;
 	if (!any) std::strncpy(h.game, e.game.id, sizeof(h.game) - 1);
 	h.image = a.image; h.memory = a.memory; h.patches = a.patches; h.info = a.info;
 	h.relocations = static_cast<u32>(a.list.size());
@@ -586,6 +627,7 @@ void build_tests(const Entry &e)
 	}
 	build_plugin(e, root() / "test/testplug", b);
 	build_plugin(e, root() / "test/anyplug", b);
+	build_plugin(e, root() / "test/meetplug", b);
 	build_plugin(e, root() / "test/bigplug", b);
 	build_plugin(e, root() / "test/lateplug", b);
 	build_plugin(e, root() / "test/ramplug", b);

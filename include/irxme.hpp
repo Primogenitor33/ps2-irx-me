@@ -14,6 +14,7 @@ extern "C" {
 #include <stdio.h>
 }
 #include <irxme/protocol.hpp>
+#include <irxme/payload.hpp>
 
 // Addresses differ between games, so a plugin only loads in the game it was
 // built for. "#define IRXME_ANY_GAME" before the include if it uses none:
@@ -152,6 +153,12 @@ int on_loaded(void (*cb)()) asm("irxme_on_loaded");
 // Bytes of IOP memory that nobody needs, neither the game nor plugins still to be loaded. In on_loaded()
 // a plugin can take a part of it for something it could do without, such as a larger buffer. May be negative.
 int spare_iop_memory() asm("irxme_spare_iop_memory");
+// For plugins that work together: one gives an address in EE memory a name, others look it up. Nobody
+// needs a fixed address, and the order in plugins.txt doesn't matter if you look in on_loaded(), or later.
+//   publish("mymod.state", ee::state);              up to 23 characters. ERR_BUSY: the name is taken
+//   u32 at = published("mymod.state");              0: that plugin isn't there
+int publish(const char *name, u32 ee_addr) asm("irxme_publish");
+u32 published(const char *name) asm("irxme_published");
 // The core's own messages about loading plugins, for showing them on a console, which has no
 // log. Runs in the thread that loads them, so only copy the text. For modules Neutrino loads.
 void on_message(void (*cb)(const char *text)) asm("irxme_on_message");
@@ -161,22 +168,30 @@ u32 dropped_events() asm("irxme_dropped_events");
 
 // ---- EE code built with the plugin -----------------------------------------------
 struct Payload {
-	u32 base, size;
-	const void *image;
-	const unsigned int *patches;        // {address, bytes, words...}, ..., 0
+	u32 base, size, align;              // base: 0 until install() has found a place
+	unsigned char *image;               // followed by the edits: {address, bytes, words...}, ..., 0
+	const unsigned short *moves;        // for move_code(). None if the plugin chose its address
 };
-// Upload the plugin's EE code and apply its in-place edits. Call it from _start:
-// the game is frozen then, so it never sees a half-done patch.
-inline int install(const Payload &p)
+// Finds a place for the plugin's EE code, uploads it and applies its in-place edits. Call it from
+// _start: the game is frozen then, so it never sees a half-done patch. ee::<name> is known afterwards.
+inline int install(Payload &p)
 {
 	int r = 0;
-	if (p.size) {
-		if ((r = reserve(p.base, p.size)) < 0) return r;
-		if ((r = patch_code(p.base, p.image, p.size)) < 0) return r;
-	}
-	for (const unsigned int *q = p.patches; q[0]; q += 2 + q[1] / 4)
+	if (p.size && !p.base) {
+		const u32 block = alloc(p.size + p.align - 16);      // alloc aligns to 16
+		if (!block) return ERR_FULL;
+		p.base = (block + p.align - 1) & ~(p.align - 1);
+		move_code(p.image, p.moves, p.base);
+	} else if (p.size && (r = reserve(p.base, p.size)) < 0) return r;
+	if (p.size && (r = patch_code(p.base, p.image, p.size)) < 0) return r;
+	for (const unsigned int *q = reinterpret_cast<const unsigned int *>(p.image + p.size); q[0]; q += 2 + q[1] / 4)
 		if ((r = patch_code(q[0], q + 2, q[1])) < 0) return r;
 	return 0;
 }
+// An address in EE code that install() places. Use it like a u32, after install().
+template <Payload &payload> struct Placed {
+	u32 offset;
+	operator u32() const { return payload.base + offset; }
+};
 
 } // namespace irxme

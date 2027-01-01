@@ -27,8 +27,10 @@ IRXME_FUNCTION(int, patched, 0x300150);
 
 static const u32 hooked_twice[] = { 0x24850007, 0x24860009, 0x03E00008, 0 };
 
+static int hello = 12;
 IRXME_RAM_PLUGIN("ramplug")
 {
+	publish("ramplug.hello", &hello);                       // refused if this is loaded twice
 	int sum = 0;
 	for (u32 z : zero) sum |= z;
 	T(sum == 0 && big.last == 0);
@@ -56,7 +58,11 @@ static u8 saved[3001], loaded[3100];
 static int step, wrong;
 IRXME_EVERY_FRAME
 {
-	if (++frames == 3) print("[ram] frames run\n");
+	if (++frames == 3) {
+		const int *other = published<int>("meetplug.hello");
+		print("[ram] sees %d\n", other ? *other : -1);
+		print("[ram] frames run\n");
+	}
 	if (file.busy()) return;
 	switch (step++) {
 	case 0:

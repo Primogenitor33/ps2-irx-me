@@ -141,3 +141,13 @@ IRXME_EXPORT int frames(int a)
 	if (sum9(1, 1, 1, 1, 1, 1, 1, 1, a) != 36 + 9 * a) return 6;
 	return 0x600D;
 }
+/* Variables far apart: the upper half of an address is rounded by the lower one, and the list of
+ * places has to skip more than it can count. */
+static int far_apart[5][5000] = { { 1 }, { 2 }, { 3 }, { 4 }, { 5 } };
+static int *const ends[] = { &far_apart[0][4999], &far_apart[2][0], &far_apart[4][4999] };
+IRXME_EXPORT int rounded()
+{
+	for (int i = 0; i < 5; i++) if (*(volatile int *)&far_apart[i][0] != i + 1) return i + 1;
+	*ends[0] = 7; *ends[2] = 9;
+	return *(volatile int *)&far_apart[0][4999] == 7 && *(volatile int *)&far_apart[4][4999] == 9 && *ends[1] == 3 ? 0x600D : 6;
+}

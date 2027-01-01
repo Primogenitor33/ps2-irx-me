@@ -6,7 +6,7 @@ a description of their own.
 | | |
 |---|---|
 | Folder next to the game | `irxme\rac1` |
-| Memory for plugins | 363 KB, `00095000`-`000EFD00`, below the game's own memory |
+| Memory for plugins | 359 KB, `00095000`-`000EED00`, below the game's own memory |
 | IOP memory for plugins | About 150 KB from disc on a console, part of it only after the game's drivers. More from the hard disk. The game needs the rest |
 | Addresses | [`rac1.hpp`](rac1.hpp) |
 | Plugins | [`hostfs`](plugins/hostfs) replaces files |

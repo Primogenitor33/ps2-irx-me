@@ -159,6 +159,12 @@ IRXME_PLUGIN("testplug", 1, 0)
 	T(install(ee::payload) == 0 && get<u32>(0x300100) == ee::target);
 	put<u32>(ee::target, 77); T(call(0x300110) == 77);
 	T(call(ee::frames, 7) == 0x600D);
+	T(ee::target >= game.heap() && ee::target < game.heap_end() && !(ee::payload.base & 63) && call(ee::rounded) == 0x600D);
+	T(install(ee::payload) == ERR_FULL);                    // it is there already
+	T(published("test.irx") == 0 && publish("test.irx", ee::target) == 0 && published("test.irx") == ee::target);
+	T(publish("test.irx", ee::target) == 0 && publish("test.irx", 0x300000) == ERR_BUSY && published("test.ir") == 0 && published("test.irx2") == 0);
+	T(publish("12345678901234567890123", 0x300000) == 0 && published("12345678901234567890123") == 0x300000);
+	T(publish("123456789012345678901234", 0x300000) == ERR_ARG && published("123456789012345678901234") == 0 && publish("", 0x300000) == ERR_ARG && publish("x", 0) == ERR_ARG);
 	T(hook(0x310000, sum_pre, sum_post, 0) >= 0);
 	T(hook(0x311000, f_pre, 0, 0) >= 0);
 	T(hook(0x312000, nest_pre, 0, 0) >= 0);

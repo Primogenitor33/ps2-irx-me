@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+**Plugins**
+
+- EE code in an `.irx` no longer needs a fixed address. `install()` puts it wherever there is room, so two mods can't want the same place.
+  Take `IRXME_EE_SLOT` or `IRXME_EE_ADDRESS` out and build again. It works with older versions of `irxme.irx` too. `ee::name` is no `constexpr`
+  any more then. Plugins that keep the line, and those already built, work as before.
+- New functions `publish()` and `published()`: a plugin finds another one by name, in any order, and notices if it isn't there. Plugins
+  that use them need this version of `irxme.irx`.
+- A `.ram` plugin only asks for a newer `irxme.irx` if it uses something new.
+- 4 KB less memory for plugins: 955 KB in Persona 3 FES, 359 KB in Ratchet & Clank.
+- In Ratchet & Clank the loader has moved. Replace the pnach and `irxme.irx` together, or on a console the whole `neutrino` folder.
+
+**Real consoles**
+
 - The launcher has a new look: black, with a colour for each game, larger text and a PS2 that watches what you do.
 - Its messages are shorter. "Hard disk, installed" is called "HDD" now, and "Hard disk, ISO on exFAT" is "HDD (exFAT)". Files with settings stay
   as they are.

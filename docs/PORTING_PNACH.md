@@ -52,7 +52,7 @@ IRXME_PATCH(00123458, R"(
 - `IRXME_CODE` goes to your own memory, `IRXME_PATCH` to that address in the game.
 - Labels replace every cave address.
 - `IRXME_FIRST_VARIABLES` puts variables at exactly the start of your memory, so `HI`/`LO` work even if the `lui` and
-  its partner are in different patches. Within one block `%hi(label)` and
+  its partner are in different patches. It needs a fixed place, `IRXME_EE_SLOT`, different for every plugin that has one. Leave both out if you can. Within one block `%hi(label)` and
   `%lo(label)` are fine too.
 - **You write the delay slots.** Mind caves whose last
   jump relies on the zero that happens to follow it. Add the `nop`.

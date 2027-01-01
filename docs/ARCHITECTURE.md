@@ -37,8 +37,8 @@ The pnach makes the game leave a range alone, usually by raising the start of it
 | Offset | |
 |---|---|
 | `0` | Loader, 768 bytes |
-| `0x300` | Agent, the first hooks, its stack: 64 KB |
-| `0x10300` | Plugins (`alloc`, `reserve`), up to the end |
+| `0x300` | Agent, the first hooks, its stack: 68 KB |
+| `0x11300` | Plugins (`alloc`, `reserve`), up to the end |
 
 If the range lies below `00100000`, the first two are at its top instead: the lower part belongs to Neutrino
 until the game has reset the IOP.
@@ -85,6 +85,11 @@ of the plugin is left on the IOP. Its patches of the game are kept separate in t
 
 `irxme` checks that list: it links every plugin a second time at another address, applies the list to the first version,
 and stops if the two differ.
+
+The EE code of an `.irx` is placed in the same way, but by `install()` in the plugin itself, so that works with every core. Its list
+is smaller, because it is on the IOP for good: two bytes for most places (`include/irxme/payload.hpp`).
+
+Plugins find each other by name. The agent keeps a list of names and addresses for `publish()` and `published()`.
 
 The per-frame functions run in the agent thread, which comes before the game's threads. They go on working when the link breaks.
 

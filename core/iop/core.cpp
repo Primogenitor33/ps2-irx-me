@@ -360,6 +360,33 @@ u32 irxme::find(u32 from, u32 to, const Pattern *pattern, int count)
 	end(c);
 	return at;
 }
+// A copy the EE can read in one piece. False: the name is too long.
+static bool named(char (&to)[PUBLISHED_NAME], const char *name)
+{
+	const u32 length = strlen(name);
+	if (length >= sizeof(to)) return false;
+	memcpy(to, name, length + 1);
+	return true;
+}
+int irxme::publish(const char *name, u32 at)
+{
+	char n[PUBLISHED_NAME] __attribute__((aligned(4)));
+	if (!named(n, name)) return ERR_ARG;
+	if (at && irxme::published(name) == at) return 0;
+	const u32 copy = alloc(sizeof(n));
+	if (!copy) return ERR_FULL;
+	int r = irxme::write(copy, n, sizeof(n));
+	if (!r) r = simple(OP_PUBLISH, copy, at, 0, 0, 0);
+	if (r) irxme::free(copy);
+	return r;
+}
+u32 irxme::published(const char *name)
+{
+	char n[PUBLISHED_NAME] __attribute__((aligned(4)));
+	if (!named(n, name)) return 0;
+	const int r = simple(OP_PUBLISHED, physical(n), 0, 0, 0, 0);
+	return r > 0 ? r : 0;                                     // an error is negative, no address is
+}
 static void run_ram(const char *name, u32 info, u32 function, u32 argument);
 static void after_code_change(Context &x)
 {
