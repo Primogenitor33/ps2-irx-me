@@ -84,6 +84,7 @@ static const char *hooks()                                // what went wrong, or
 	return text;
 }
 static bool native() { return hook_native(ee::redirected, ee::replacement, ee::original_native_slot) >= 0 && call(ee::call_redirected, 4) == 1009; }
+static bool names() { return publish("irxme.test", ee::plain) == 0 && published("irxme.test") == ee::plain && !published("irxme.nobody"); }
 
 // ---- the drive ------------------------------------------------------------------------
 static u32 expected(u32 i) { return i * 0x9E3779B1u ^ i >> 7; }      // word i of large.bin, as tools/console.cpp writes it
@@ -319,6 +320,7 @@ static void run()
 	const char *wrong = hooks();
 	result(!wrong, wrong ? wrong : "HOOK A FUNCTION");
 	result(native(), "REDIRECT A FUNCTION");
+	result(names(), "FIND A PLUGIN BY NAME");
 	line++;
 	bool drive = small_file("host:test/small.txt");
 	result(drive, "FIND THE MODS FOLDER ON THE DRIVE");
@@ -343,7 +345,6 @@ static void run()
 	line++;
 	sprintf(s, "MEMORY LEFT: IOP %d KB, LARGEST %d KB", (int)QueryTotalFreeMemSize() / 1024, (int)QueryMaxFreeMemSize() / 1024);
 	show(0, line++, s, WHITE);
-	line++;
 	if (failed) sprintf(s, "%d FAILED", failed); else strcpy(s, "ALL TESTS PASSED");
 	show(0, line++, s, failed ? RED : GREEN);
 	show(0, line++, "TAKE A PHOTO OF THIS SCREEN.", YELLOW);

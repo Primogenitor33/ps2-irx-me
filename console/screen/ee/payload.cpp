@@ -2,8 +2,6 @@
 // and small functions for the plugin to call and hook.
 #include <irxme_ee.hpp>
 
-IRXME_EE_SLOT(8)   // away from the plugins it is tested with
-
 IRXME_ORIGINAL(int, original_native, int);
 IRXME_EXPORT __attribute__((noinline)) int plain(int a, float b) { return a * 3 + static_cast<int>(b * 2.0f); }
 IRXME_EXPORT __attribute__((noinline)) int redirected(int a) { return a + 1000; }
