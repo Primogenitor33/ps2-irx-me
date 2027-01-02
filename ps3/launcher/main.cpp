@@ -126,26 +126,38 @@ struct Writable {
 static launcher::Emulator emulator() { return { launcher::string(SYSTEM_WRITE) + "/ps2_netemu.self", DATA }; }
 
 /* ---- webMAN, a small web server on the PS3 itself ------------------------------------- */
-static bool tell_webman(const launcher::string &path)
+static bool tell_webman(const launcher::string &image)      // returns when webMAN is done with it
 {
-	launcher::string request = "GET /mount.ps3";
-	for (const unsigned char c : path) {
-		if (std::isalnum(c) || std::strchr("/._-", c)) { request += static_cast<char>(c); continue; }
-		request += '%'; request += "0123456789ABCDEF"[c >> 4]; request += "0123456789ABCDEF"[c & 15];
-	}
-	request += " HTTP/1.0\r\n\r\n";
+	const launcher::string request = launcher::mount_request(image);
 	if (netInitialize()) return false;
 	const int s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 	if (s < 0) return false;
 	sockaddr_in to{};
 	to.sin_family = AF_INET; to.sin_port = htons(80); to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-	char answer[64] = "";
 	const timeval limit{ 20, 0 };
 	setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit));
-	const bool good = !connect(s, reinterpret_cast<sockaddr *>(&to), sizeof(to)) && send(s, request.data(), request.size(), 0) == static_cast<int>(request.size())
-		&& recv(s, answer, sizeof(answer) - 1, 0) > 12 && !std::memcmp(answer, "HTTP/", 5) && std::strstr(answer, " 200");
+	const bool good = !connect(s, reinterpret_cast<sockaddr *>(&to), sizeof(to)) && send(s, request.data(), request.size(), 0) == static_cast<int>(request.size());
+	char answer[512];
+	if (good) while (recv(s, answer, sizeof(answer), 0) > 0) ;
 	close(s);
 	return good;
+}
+LV2_SYSCALL ask_cobra(launcher::Mounted *m)
+{
+	lv2syscall2(8, 0x7023, reinterpret_cast<u64>(m));          // 0x7023: the state of the disc emulation
+	return_to_user_prog(s32);
+}
+enum class Mount { YES, NO, UNKNOWN };
+static Mount look_for(const launcher::string &image)        // for up to ten seconds
+{
+	for (int i = 0; i < 50 && !leaving; i++) {
+		launcher::Mounted m;
+		if (ask_cobra(&m)) return Mount::UNKNOWN;         // the player switched Cobra's system calls off
+		if (m.is(image)) return Mount::YES;
+		sysUtilCheckCallback();
+		usleep(200000);
+	}
+	return Mount::NO;
 }
 
 int main()
@@ -165,16 +177,22 @@ int main()
 	const char *says = "What now?";
 	bool bad = false;
 	while (!leaving) {
-		const u32 b = wait_for(PAD_CTRL_CROSS | PAD_CTRL_SQUARE | PAD_CTRL_TRIANGLE | PAD_CTRL_CIRCLE, bad ? look::IRKED : look::BORED, [&] { menu(f, says, bad); });
+		const u32 b = wait_for(PAD_CTRL_CROSS | PAD_CTRL_SQUARE | PAD_CTRL_TRIANGLE | PAD_CTRL_CIRCLE | PAD_CTRL_LEFT | PAD_CTRL_RIGHT, bad ? look::IRKED : look::BORED, [&] { menu(f, says, bad); });
 		says = "What now?"; bad = false;
 		if (b & PAD_CTRL_CIRCLE) break;
+		if (b & (PAD_CTRL_LEFT | PAD_CTRL_RIGHT)) {
+			if (f.next(b & PAD_CTRL_RIGHT ? 1 : -1)) choose(f.image(), DATA);
+			continue;
+		}
 		if (b & PAD_CTRL_CROSS) {
-			if (f.image.empty()) { says = "Oh no."; bad = true; continue; }
+			if (f.images.empty()) { says = "Oh no."; bad = true; continue; }
 			if (f.problem() && !(ask("Start without mods?", f.problem(), "Start", "Back") & PAD_CTRL_CROSS)) continue;
 			working("Starting", "");
 			if (!f.problem()) if (Error e = prepare_overlay(f.mods.folder)) ask(e, "Mods can't save.", "Go On", nullptr, true);
-			if (!tell_webman(f.image)) { ask("webMAN doesn't answer", "It has to be installed and running,\nbecause it starts the ISO.", nullptr, "Back", true); continue; }
-			ask("The game is ready", "Start it in the PS3's menu,\nwhere a disc would be.", "PS3 Menu", nullptr);
+			if (!tell_webman(f.image())) { ask("webMAN doesn't answer", "It has to be installed and running,\nbecause it starts the ISO.", nullptr, "Back", true); continue; }
+			const Mount m = look_for(f.image());
+			if (m == Mount::NO) { ask("The ISO isn't mounted", "webMAN answered, but the PS3\nhas no disc from this ISO.", nullptr, "Back", true); continue; }
+			ask(m == Mount::YES ? "The game is ready" : "webMAN got the ISO", "Start it in the PS3's menu,\nwhere a disc would be.", "PS3 Menu", nullptr);
 			break;
 		}
 		const bool restoring = b & PAD_CTRL_TRIANGLE;

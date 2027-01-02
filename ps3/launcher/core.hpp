@@ -4,6 +4,8 @@
 //
 // A PS3 stores numbers the other way round than a PS2. Nothing here copies them as they lie in memory.
 #pragma once
+#include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -134,16 +136,51 @@ inline bool has_program(const string &image, const char *program)      // in the
 		for (std::size_t i = 0; i + length < sizeof(part); i++) if (!std::memcmp(part + i, program, length) && part[i + length] == ';') return true;
 	return false;
 }
-inline string image_of(const Game &g, const string &folder)            // whatever its name. "" if there is none
+inline std::vector<string> images_of(const Game &g, const string &folder)      // whatever their names, in order of them
 {
-	string found;
+	std::vector<string> found;
 	each_name(folder, [&](const string &name) {
-		if (name.size() < 4 || strcasecmp(name.c_str() + name.size() - 4, ".iso") || !has_program(folder + "/" + name, g.program)) return false;
-		found = folder + "/" + name;
-		return true;
+		if (name.size() > 4 && !strcasecmp(name.c_str() + name.size() - 4, ".iso") && has_program(folder + "/" + name, g.program)) found.push_back(folder + "/" + name);
+		return false;
 	});
+	std::sort(found.begin(), found.end(), [](const string &x, const string &y) { return strcasecmp(x.c_str(), y.c_str()) < 0; });
 	return found;
 }
+inline string file_name(const string &path) { return path.substr(path.rfind('/') + 1); }
+
+/* Which of several disc images the player wants: its name is kept in our folder. */
+inline std::size_t chosen(const std::vector<string> &images, const string &data)
+{
+	File f(data + "/game.txt", "rb");
+	char name[512] = "";
+	if (f.f && std::fgets(name, sizeof(name), f.f)) for (std::size_t i = 0; i < images.size(); i++) if (file_name(images[i]) == name) return i;
+	return 0;
+}
+inline bool choose(const string &image, const string &data)
+{
+	const string name = file_name(image);
+	File f(data + "/game.txt", "wb");
+	return f.f && f.write(name.data(), name.size());
+}
+
+/* What webMAN is asked for. Not /mount.ps3: while a program like ours runs, that only answers with a link to this one, and mounts nothing. */
+inline string mount_request(const string &image)
+{
+	string request = "GET /mount_ps3";
+	for (const unsigned char c : image) {
+		if (std::isalnum(c) || std::strchr("/._-", c)) { request += static_cast<char>(c); continue; }
+		request += '%'; request += "0123456789ABCDEF"[c >> 4]; request += "0123456789ABCDEF"[c & 15];
+	}
+	return request + " HTTP/1.0\r\n\r\n";
+}
+/* What Cobra says about the mounted disc, as its system call fills it in. webMAN's own answer doesn't tell whether it mounted anything. */
+struct Mounted {
+	u32 size = sizeof(Mounted);
+	u32 kind = 0;                                            // 2: PS2 DVD, 3: PS2 CD
+	char path[0x420] = "";
+	bool is(const string &image) const { return (kind == 2 || kind == 3) && memchr(path, 0, sizeof(path)) && file_name(path) == file_name(image); }
+};
+static_assert(sizeof(Mounted) == 0x428);
 
 /* The folder as on a USB drive for a PS2: mods/<game>, in it irxme/<game>/plugins.txt. */
 struct Mods { string folder; int plugins = 0; Error error = nullptr; };
@@ -201,14 +238,15 @@ struct Emulator {
 enum class State { MISSING, UNKNOWN, KNOWN, OURS };
 
 /* Is this build 17495 with Cobra's addition? The contents are encrypted, but not how large the parts are. The patch itself looks closer. */
-inline bool right_version(const string &path)
+/* With our code in it, the last part needs more memory (STATE_END in ps3/emulator/patch.hpp): one of ours is never taken for an original. */
+inline bool right_version(const string &path, bool with_our_code = false)
 {
 	File f(path, "rb");
 	u8 h[0xD0 + 3 * 56];
 	if (!f.f || !f.read(h, sizeof(h))) return false;
 	auto number = [&](int i) { u64 v = 0; for (int k = 0; k < 8; k++) v = v << 8 | h[i + k]; return v; };
 	if (std::memcmp(h, "SCE\0", 4) || std::memcmp(h + 0x90, "\x7f""ELF", 4) || number(0x38) != 0xD0) return false;
-	static constexpr u64 sizes[3][2] = { { 0x28F940, 0x28F940 }, { 0x44E930, 0x44E930 }, { 0x2FFA00, 0x2954478 } };
+	const u64 sizes[3][2] = { { 0x28F940, 0x28F940 }, { 0x44E930, 0x44E930 }, { 0x2FFA00, with_our_code ? 0x2958480u : 0x2954478u } };
 	for (int i = 0; i < 3; i++) if (number(0xD0 + i * 56 + 32) != sizes[i][0] || number(0xD0 + i * 56 + 40) != sizes[i][1]) return false;
 	return true;
 }
@@ -238,7 +276,7 @@ inline State state(const Emulator &e)
 	const string now = hash(e.path);
 	if (now.empty()) return State::MISSING;
 	const Notes n = read_notes(e);
-	if (now == n.ours || now == n.older) return State::OURS;
+	if (now == n.ours || now == n.older || right_version(e.path, true)) return State::OURS;
 	return right_version(e.path) ? State::KNOWN : State::UNKNOWN;
 }
 inline Error recover(const Emulator &e)                   // call it first at every start
@@ -267,7 +305,7 @@ inline Error install(const Emulator &e, const string &patched)
 	const State s = state(e);
 	if (s == State::MISSING) return "No PS2 emulator found";
 	if (s == State::UNKNOWN) return "This version isn't supported yet";
-	if (!right_version(patched)) return "The patched emulator is damaged";
+	if (!right_version(patched, true)) return "The patched emulator is damaged";
 	Notes n = read_notes(e);
 	if (s == State::KNOWN) {                                 // what is there now is what "restore" brings back
 		n.original = hash(e.path);

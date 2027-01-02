@@ -35,7 +35,7 @@ static std::vector<const Entry *> chosen(std::span<const std::string> a)
 // Everything this program is made from.
 std::vector<fs::path> own_sources()
 {
-	std::vector<fs::path> v{ root() / "games/games.cpp", root() / "test/stand_ins.hpp" };
+	std::vector<fs::path> v{ root() / "games/games.cpp", root() / "test/stand_ins.hpp", root() / "ps3/emulator/map.hpp" };
 	auto look = [&](const fs::path &folder) {
 		if (!fs::exists(folder)) return;
 		for (auto &f : fs::recursive_directory_iterator(folder))

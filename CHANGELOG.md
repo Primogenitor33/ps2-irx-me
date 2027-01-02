@@ -28,7 +28,7 @@
   without a new disc image, and can save.
 
 - A first launcher for the PS3, in `ps3/launcher`. It shows what is ready and starts the disc image through webMAN. It can't load mods from
-  the PS3's hard drive yet, and hasn't run on a PS3.
+  the PS3's hard drive yet. It runs on a real PS3, mounting the disc image from there still has to be tried again.
 
 ## 1.1.0
 

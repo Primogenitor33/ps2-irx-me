@@ -1,6 +1,7 @@
 // "irxme disc build": a copy of your own disc image with the mods in it. The game's program loads them by itself, so it needs
 // neither host: nor Neutrino. Meant for the PS2 emulator of a PS3.
 #include "tool.hpp"
+#include "../ps3/emulator/map.hpp"
 #include <algorithm>
 #include <fstream>
 #include <functional>
@@ -127,8 +128,48 @@ fs::path with_core(const Entry &e, const fs::path &mods)
 	return work;
 }
 
-// mods: what would be next to the game for PCSX2, with the folder irxme.
-void build_disc(const Entry &e, const fs::path &image, const fs::path &mods, const fs::path &out)
+// disc.map instead of a new image, see ps3/emulator/map.hpp. Files of the mods folder are only named in it, the rest is inside.
+class Map {
+	struct Piece { u32 sector, bytes; std::string path; Bytes data; };
+	std::vector<Piece> pieces;
+public:
+	void add(u32 sector, Bytes b) { const u32 n = static_cast<u32>(b.size()); if (n) pieces.push_back({ sector, n, "", std::move(b) }); }
+	void add(u32 sector, u32 size, std::string path) { if (size) pieces.push_back({ sector, size, std::move(path), {} }); }
+	Bytes file(u32 total, u64 image, const Bytes &volume)
+	{
+		std::ranges::sort(pieces, {}, &Piece::sector);
+		for (std::size_t i = 1; i < pieces.size(); i++) if (pieces[i - 1].sector + sectors(pieces[i - 1].bytes) > pieces[i].sector) fail("two files in one place on the disc");
+		if (pieces.size() > discmap::MOST_PAGES * (discmap::PAGE / 16)) fail("too many files");
+		const u32 ranges = discmap::PAGE, paths = ranges + static_cast<u32>((pieces.size() * 16 + discmap::PAGE - 1) / discmap::PAGE * discmap::PAGE);
+		Bytes names(1), out(ranges);
+		std::vector<u32> at;
+		for (auto &p : pieces) {
+			at.push_back(p.path.empty() ? 0 : static_cast<u32>(names.size()));
+			if (!p.path.empty()) { names.insert(names.end(), p.path.begin(), p.path.end()); names.push_back(0); }
+		}
+		u32 next = sectors(paths + names.size());
+		out.resize(std::size_t{next} * SECTOR);
+		std::ranges::copy(names, out.begin() + paths);
+		put_big(out, 0, static_cast<u32>(discmap::MAGIC >> 32)); put_big(out, 4, static_cast<u32>(discmap::MAGIC));
+		put_big(out, 8, discmap::VERSION); put_big(out, 12, total);
+		put_big(out, 16, static_cast<u32>(image >> 32)); put_big(out, 20, static_cast<u32>(image));
+		put_big(out, 24, static_cast<u32>(pieces.size())); put_big(out, 28, ranges); put_big(out, 32, paths);
+		std::ranges::copy(volume, out.begin() + SECTOR);
+		for (std::size_t i = 0; i < pieces.size(); i++) {
+			const Piece &p = pieces[i];
+			put_big(out, ranges + i * 16, p.sector); put_big(out, ranges + i * 16 + 4, p.bytes); put_big(out, ranges + i * 16 + 8, at[i]);
+			if (at[i]) continue;
+			put_big(out, ranges + i * 16 + 12, next);
+			out.insert(out.end(), p.data.begin(), p.data.end());
+			next += sectors(p.bytes);
+			out.resize(std::size_t{next} * SECTOR);
+		}
+		return out;
+	}
+};
+
+// mods: what would be next to the game for PCSX2, with the folder irxme. only_map: write a disc.map, for mods in irxme/mods on the PS3.
+void build_disc(const Entry &e, const fs::path &image, const fs::path &mods, const fs::path &out, bool only_map)
 {
 	const irxme::Game &g = e.game;
 	const fs::path dist = folders(e).dist, ready = dist / "disc";
@@ -240,17 +281,22 @@ void build_disc(const Entry &e, const fs::path &image, const fs::path &mods, con
 
 	// Write it
 	const fs::path unfinished = out.string() + ".part";
+	const Bytes untouched = volume;
 	std::ofstream o(unfinished, std::ios::binary);
-	in.clear(); in.seekg(0);
-	std::vector<char> piece(8 << 20);
-	for (u64 left = u64{original} * SECTOR; left; ) {
-		const std::size_t n = static_cast<std::size_t>(std::min<u64>(left, piece.size()));
-		std::ranges::fill(piece, 0);
-		in.read(piece.data(), static_cast<std::streamsize>(n));
-		o.write(piece.data(), static_cast<std::streamsize>(n));
-		left -= n;
+	Map map;
+	if (!only_map) {
+		in.clear(); in.seekg(0);
+		std::vector<char> piece(8 << 20);
+		for (u64 left = u64{original} * SECTOR; left; ) {
+			const std::size_t n = static_cast<std::size_t>(std::min<u64>(left, piece.size()));
+			std::ranges::fill(piece, 0);
+			in.read(piece.data(), static_cast<std::streamsize>(n));
+			o.write(piece.data(), static_cast<std::streamsize>(n));
+			left -= n;
+		}
 	}
 	auto write = [&](u32 sector, Bytes b) {
+		if (only_map) return map.add(sector, std::move(b));
 		b.resize(std::size_t{sectors(b.size())} * SECTOR);
 		o.seekp(static_cast<std::streamoff>(u64{sector} * SECTOR));
 		o.write(reinterpret_cast<const char *>(b.data()), static_cast<std::streamsize>(b.size()));
@@ -275,11 +321,18 @@ void build_disc(const Entry &e, const fs::path &image, const fs::path &mods, con
 	}
 	write(code_sector, code);
 	for (auto &x : drivers) write(x.sector, x.data);
-	for (auto *f : list) for (auto &x : f->files) write(x.sector, load(x.path));
-	write(total - 1, Bytes(SECTOR));
+	for (auto *f : list) for (auto &x : f->files) {
+		const fs::path inside = x.path.lexically_relative(work);
+		if (only_map && fs::exists(mods / inside) && inside.filename() != "irxme.irx") map.add(x.sector, x.size, std::format("irxme/mods/{}/{}", g.id, inside.generic_string()));
+		else write(x.sector, load(x.path));
+	}
+	if (only_map) {
+		const Bytes b = map.file(total, fs::file_size(image), untouched);
+		o.write(reinterpret_cast<const char *>(b.data()), static_cast<std::streamsize>(b.size()));
+	} else write(total - 1, Bytes(SECTOR));
 	o.close();
 	fs::remove_all(work);
 	if (!o) { fs::remove(unfinished); fail("can't write {}", out.string()); }
 	fs::rename(unfinished, out);
-	say("{}: {} MB, {}{}", out.string(), u64{total} * SECTOR >> 20, layer ? std::format("DVD9, second layer at {}", layer) : "DVD5", fits ? "" : ", program moved");
+	say("{}: {} MB, {}{}", out.string(), only_map ? fs::file_size(out) >> 20 : u64{total} * SECTOR >> 20, layer ? std::format("DVD9, second layer at {}", layer) : "DVD5", fits ? "" : ", program moved");
 }

@@ -16,13 +16,13 @@ static void put(const string &path, const string &text) { fs::create_directories
 static int writes_left;
 static bool cut() { return writes_left != 0 && (writes_left < 0 || writes_left--); }
 
-static string emulator(char filling)                      // only the sizes are right
+static string emulator(char filling, bool ours = false)                      // only the sizes are right
 {
 	string s(300000, filling);
 	auto number = [&](int i, u64 v) { for (int k = 7; k >= 0; k--, v >>= 8) s[i + k] = static_cast<char>(v); };
 	std::memcpy(s.data(), "SCE\0", 4); std::memcpy(s.data() + 0x90, "\x7f""ELF", 4);
 	number(0x38, 0xD0);
-	const u64 sizes[] = { 0x28F940, 0x28F940, 0x44E930, 0x44E930, 0x2FFA00, 0x2954478 };
+	const u64 sizes[] = { 0x28F940, 0x28F940, 0x44E930, 0x44E930, 0x2FFA00, ours ? 0x2958480u : 0x2954478u };
 	for (int i = 0; i < 6; i++) number(0xD0 + i / 2 * 56 + 32 + i % 2 * 8, sizes[i]);
 	return s;
 }
@@ -60,7 +60,7 @@ int main(int argc, char **argv)
 	expect("  one that is there stays", !prepare_overlay(m.folder) && text(m.folder + "/overlay.vfs") == "the player's");
 
 	// ---- replacing the emulator, with a power cut after every single write
-	const string original = emulator('o'), cobra = emulator('c'), first = emulator('1'), second = emulator('2');
+	const string original = emulator('o'), cobra = emulator('c'), first = emulator('1', true), second = emulator('2', true);
 	const Emulator e{ root + "/flash/ps2_netemu.self", root + "/data" };
 	put(root + "/first", first); put(root + "/second", second);
 	auto fresh = [&] { fs::remove_all(root + "/flash"); fs::remove_all(root + "/data"); fs::create_directories(e.data); put(e.path, original); };
@@ -104,9 +104,36 @@ int main(int argc, char **argv)
 	fresh(); install(e, root + "/first"); put(e.backup(), "x");
 	expect("a damaged backup isn't restored", restore(e) && text(e.path) == first);
 
+	fresh(); install(e, root + "/first"); fs::remove(e.notes());
+	expect("ours without its notes is never taken for an original", state(e) == State::OURS && install(e, root + "/second") && text(e.backup()) == original);
+	fresh(); put(root + "/cobra", cobra);
+	expect("an original can't be installed as ours", install(e, root + "/cobra") && text(e.path) == original);
+
+	// ---- several disc images
+	auto image = [&](const char *name, const char *program) {
+		string s(20 * 2048, 0);
+		std::memcpy(s.data() + 16 * 2048 + 1, "CD001", 5); s[16 * 2048 + 158] = 18; s[16 * 2048 + 167] = 8;
+		std::memcpy(s.data() + 18 * 2048 + 100, program, std::strlen(program));
+		put(root + "/isos/" + name, s);
+	};
+	fs::create_directories(root + "/isos"); fs::create_directories(root + "/mine");
+	image("b game.iso", "SLUS_216.21;1"); image("A game.ISO", "SLUS_216.21;1"); image("another.iso", "SLUS_111.11;1"); image("b game.iso.CONFIG", "SLUS_216.21;1"); put(root + "/isos/empty.iso", "");
+	const auto isos = images_of(games[0], root + "/isos");
+	expect("finds both images of the game, in order", isos.size() == 2 && file_name(isos[0]) == "A game.ISO" && file_name(isos[1]) == "b game.iso");
+	expect("  starts with the first one", chosen(isos, root + "/mine") == 0);
+	expect("  remembers the other one", choose(isos[1], root + "/mine") && chosen(isos, root + "/mine") == 1);
+	expect("  forgets one that is gone", chosen({ isos[0] }, root + "/mine") == 0);
+	expect("asks webMAN to mount while we run", mount_request("/dev_hdd0/PS2ISO/P3 (US)&+%.iso") == "GET /mount_ps3/dev_hdd0/PS2ISO/P3%20%28US%29%26%2B%25.iso HTTP/1.0\r\n\r\n");
+	Mounted m2;
+	const bool none = m2.is("/dev_hdd0/PS2ISO/a.iso");
+	m2.kind = 2; std::strcpy(m2.path, "/dev_hdd0/PS2ISO/a.iso");
+	const bool right = m2.is("/dev_hdd0/PS2ISO/a.iso"), other = m2.is("/dev_hdd0/PS2ISO/b.iso");
+	m2.kind = 1;
+	expect("only the right ISO counts as mounted", !none && right && !other && !m2.is("/dev_hdd0/PS2ISO/a.iso"));
+
 	// ---- with the real files
 	if (argc > 1) {
-		expect("finds the game", image_of(games[0], fs::path(argv[1]).parent_path().string()) != "" && has_program(argv[1], "SLUS_216.21") && !has_program(argv[1], "SLUS_999.99"));
+		expect("finds the game", !images_of(games[0], fs::path(argv[1]).parent_path().string()).empty() && has_program(argv[1], "SLUS_216.21") && !has_program(argv[1], "SLUS_999.99"));
 	}
 	if (argc > 2) expect("knows the real emulator", right_version(argv[2]) && state({ argv[2], root + "/data2" }) == State::KNOWN);
 	fs::remove_all(root);

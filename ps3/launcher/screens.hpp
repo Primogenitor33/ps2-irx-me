@@ -8,22 +8,32 @@ namespace launcher {
 struct Found {
 	Emulator emulator;
 	State state = State::MISSING;
-	string image, patched;                                   // patched: a finished emulator next to the launcher
+	std::vector<string> images;
+	std::size_t at = 0;                                      // the one to start
+	string patched;                                          // a finished emulator next to the launcher
 	Mods mods;
+	string image() const { return images.empty() ? "" : images[at]; }
+	bool next(int by)                                        // false if there is no other
+	{
+		if (images.size() < 2) return false;
+		at = (at + images.size() + by) % images.size();
+		return true;
+	}
 	bool can_install() const { return !patched.empty() && (state == State::KNOWN || state == State::OURS); }
 	bool can_restore() const { return state == State::OURS; }
 	Error problem() const                                    // why the game can't start with mods
 	{
-		return image.empty() ? "No Persona 3 FES ISO in PS2ISO" : mods.error ? mods.error : state != State::OURS ? "The emulator isn't patched" : nullptr;
+		return images.empty() ? "No Persona 3 FES ISO in PS2ISO" : mods.error ? mods.error : state != State::OURS ? "The emulator isn't patched" : nullptr;
 	}
 };
 inline Found find(const string &images, const string &data, const string &system)
 {
 	Found f{ { system + "/ps2_netemu.self", data } };
 	f.state = state(f.emulator);
-	f.image = image_of(games[0], images);
+	f.images = images_of(games[0], images);
+	f.at = chosen(f.images, data);
 	f.mods = mods_of(games[0], data);
-	if (right_version(data + "/ps2_netemu.irxme.self")) f.patched = data + "/ps2_netemu.irxme.self";
+	if (right_version(data + "/ps2_netemu.irxme.self", true)) f.patched = data + "/ps2_netemu.irxme.self";
 	return f;
 }
 
@@ -40,8 +50,12 @@ inline void menu(const Found &f, const char *says, bool bad = false)
 	ps2(656, 276, bad ? IRKED : BORED);
 	bubble(780, 196, says);
 	text(BIG, LEFT, 210, games[0].title, WHITE);
-	const std::size_t slash = f.image.rfind('/');
-	row(280, "Game", f.image.empty() ? "No ISO found" : f.image.substr(slash + 1, f.image.size() - slash - 5), !f.image.empty());
+	const string name = f.images.empty() ? "No ISO found" : file_name(f.image()), count = std::to_string(f.at + 1) + " of " + std::to_string(f.images.size());
+	row(280, "Game", f.images.empty() ? name : name.substr(0, name.size() - 4), !f.images.empty());
+	if (f.images.size() > 1) {                               // the whole name, they may differ only at the end
+		for (int s = -1; s <= 1; s += 2) for (int k = -1; k <= 1; k += 2) line(LEFT + 8 + s * 5.f, 562 + k * 9.f, LEFT + 8 + s * 5.f + s * 7.f, 562, 3, accent);
+		text(SMALL, LEFT + 36, 570, (count + ":  " + name).c_str(), WHITE, 530);
+	}
 	row(330, "Mods", f.mods.error ? f.mods.error : std::to_string(f.mods.plugins) + (f.mods.plugins == 1 ? " plugin" : " plugins"), !f.mods.error);
 	row(380, "Saves", f.mods.error ? "-" : exists(f.mods.folder + "/overlay.vfs") ? "Ready" : "Made at the start", f.mods.error ? -1 : 1);
 	static const char *const states[] = { "Not found", "Version not supported", "Original", "Patched" };

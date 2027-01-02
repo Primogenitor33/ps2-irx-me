@@ -2,11 +2,13 @@
 
 For PS3s with custom firmware and Cobra. The goal: the original disc image, mods in a folder on the PS3's hard drive as on a USB drive for a
 PS2, and mods that can save. What is missing for that is a patch for the PS3's PS2 emulator, `ps2_netemu`. Until there is one, the launcher
-only shows what is ready and starts the disc image through webMAN. It hasn't run on a PS3 yet.
+only shows what is ready and mounts the disc image through webMAN. The first version ran on a real PS3 (firmware 4.91, Cobra 8.5, webMAN MOD
+1.47.46), but couldn't mount: webMAN's `/mount.ps3` does nothing while a program runs, `/mount_ps3` does. That is fixed, and so far only tested
+on a PC. Whether the right disc is mounted is asked from Cobra, not from webMAN.
 
 | On the PS3 | |
 |---|---|
-| `/dev_hdd0/PS2ISO` | The disc image, with any name |
+| `/dev_hdd0/PS2ISO` | The disc image, with any name. With several, left and right choose |
 | `/dev_hdd0/irxme/mods/p3fes` | The mods, the same folder as for a PS2 |
 | `/dev_hdd0/irxme` | Also the backup of the emulator, once it was patched |
 
