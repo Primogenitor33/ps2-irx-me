@@ -41,6 +41,9 @@ project and must not be added to it.
 
 ## Building
 
+GitHub builds the package for every push, see the `ps3` runs under [Actions](https://github.com/Primogenitor33/ps2-irx-me/actions/workflows/ps3.yml):
+open the newest one and download `ps2-irx-me-ps3` at the bottom (needs a GitHub account). By hand:
+
 From the repository's folder on Linux, with [ps3dev](https://github.com/ps3dev/ps3dev) (nightly-2026-12-28) unpacked, `PS3DEV` and `PSL1GHT`
 set to its folder, and `$PS3DEV/bin` and `$PS3DEV/ppu/bin` in the `PATH`:
 

@@ -1,0 +1,67 @@
+# The launcher for the PS3, as a package to install. Its own build, so that the PS3's large toolchain doesn't slow down the other one.
+name: ps3
+on:
+  push:
+    branches: [main, ps3-disc]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    env:
+      PS2DEV: /home/runner/ps2dev
+      PS2SDK: /home/runner/ps2dev/ps2sdk
+      PS3DEV: /home/runner/ps3dev
+      PSL1GHT: /home/runner/ps3dev
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the toolchains
+        env:
+          PS3DEV_RELEASE: nightly-2026-12-28
+          PS3DEV_SHA256: d0160b732a991568ea13f94b53b72c12f84fa0d8d29c58e26de9ecec2150c4d5
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ libgmp10 libmpc3 libmpfr6 libelf1t64 libssl3t64 zlib1g
+          mkdir -p "$PS2DEV" "$PS3DEV"
+          curl -fsSL https://github.com/ps2dev/ps2dev/releases/download/latest/ps2dev-ubuntu-latest.tar.gz | tar xz --strip-components 1 -C "$PS2DEV"
+          curl -fsSL -o "$RUNNER_TEMP/ps3dev.tar.gz" "https://github.com/ps3dev/ps3dev/releases/download/$PS3DEV_RELEASE/ps3dev-linux-X64.tar.gz"
+          echo "$PS3DEV_SHA256  $RUNNER_TEMP/ps3dev.tar.gz" | sha256sum -c
+          tar xzf "$RUNNER_TEMP/ps3dev.tar.gz" --strip-components 1 -C "$PS3DEV"
+          for folder in "$PS2DEV/ee/bin" "$PS2DEV/iop/bin" "$PS2SDK/bin" "$PS3DEV/bin" "$PS3DEV/ppu/bin"; do echo "$folder" >> "$GITHUB_PATH"; done
+      - name: Test the launcher and the emulator's patch
+        run: |
+          mkdir -p build
+          g++ -std=c++23 -O2 -Iinclude -o build/test-launcher ps3/launcher/test.cpp
+          g++ -std=c++23 -O2 -o build/test-disc ps3/emulator/test.cpp
+          build/test-launcher
+          build/test-disc
+      - name: Build our parts of the disc
+        run: |
+          g++ -std=c++23 -O2 -Iinclude -Igames -o irxme tools/*.cpp games/games.cpp
+          ./irxme build p3fes
+          ./irxme disc kit p3fes build/p3fes.kit
+      - name: Build the package
+        run: |
+          mkdir -p build/ps3/USRDIR release
+          ppu-g++ -std=c++23 -O2 -mcpu=cell -msoft-float -mno-altivec -ffreestanding -fno-exceptions -fno-rtti \
+            -fno-asynchronous-unwind-tables -fno-stack-protector -fno-tree-loop-distribute-patterns -fno-builtin -nostdlib \
+            -Wl,-Ttext=0x47D0 -Wl,-e,0x47D0 -o build/payload.elf ps3/emulator/payload.cpp
+          ppu-objcopy -O binary -j .text build/payload.elf build/payload.bin
+          ppu-g++ -std=c++23 -O2 -mcpu=cell -mhard-float -I"$PSL1GHT/ppu/include" -I"$PS3DEV/portlibs/ppu/include" -Ips3/launcher \
+            -o build/launcher.elf ps3/launcher/main.cpp \
+            -L"$PSL1GHT/ppu/lib" -L"$PS3DEV/portlibs/ppu/lib" -lgcm_sys -lrsx -lsysutil -lio -lnet -lsysmodule -lm -lrt -llv2 -lz
+          ppu-strip build/launcher.elf
+          sprxlinker build/launcher.elf
+          make_self_npdrm build/launcher.elf build/ps3/USRDIR/EBOOT.BIN UP0001-IRXME0001_00-0000000000000000
+          cp ps3/launcher/ICON0.PNG build/ps3/
+          sfo --title "PS2-IRX-ME" --appid IRXME0001 -f "$PS3DEV/bin/sfo.xml" build/ps3/PARAM.SFO
+          pkg --contentid UP0001-IRXME0001_00-0000000000000000 build/ps3/ release/irxme-ps3.pkg
+          package_finalize release/irxme-ps3.pkg
+          test "$(head -c 4 release/irxme-ps3.pkg | od -An -tx1)" = " 7f 50 4b 47"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ps2-irx-me-ps3
+          path: release/irxme-ps3.pkg
+          if-no-files-found: error

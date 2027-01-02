@@ -18,7 +18,7 @@ All commands are for the repository's folder.
 
 ## 1. The launcher
 
-See [`launcher`](launcher/README.md#building). The result is `irxme-ps3.pkg`.
+Download it from GitHub or build it, see [`launcher`](launcher/README.md#building). The result is `irxme-ps3.pkg`.
 
 ## 2. The emulator
 
