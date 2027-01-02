@@ -13,11 +13,16 @@
 #include <sysutil/sysutil.h>
 #include <sysutil/video.h>
 #include <unistd.h>
+#include "keystore.hpp"
+#include "resign.hpp"
 #include "screens.hpp"
 
 asm(".section .rodata\n.balign 16\n"
     ".globl letters_raw\nletters_raw: .incbin \"ps3/launcher/look/letters.raw\"\n"
-    ".globl ps2_raw\nps2_raw: .incbin \"ps3/launcher/look/ps2.raw\"\n.previous");
+    ".globl ps2_raw\nps2_raw: .incbin \"ps3/launcher/look/ps2.raw\"\n"
+    ".globl payload_raw\npayload_raw: .incbin \"build/payload.bin\"\n"      // our code for the emulator, built first
+    ".globl payload_end\npayload_end:\n.previous");
+extern "C" const unsigned char payload_raw[], payload_end[];
 
 constexpr char DATA[] = "/dev_hdd0/irxme", IMAGES[] = "/dev_hdd0/PS2ISO";
 constexpr char SYSTEM_READ[] = "/dev_flash/ps2emu", SYSTEM_WRITE[] = "/dev_blind/ps2emu";      // the same place
@@ -125,6 +130,39 @@ struct Writable {
 };
 static launcher::Emulator emulator() { return { launcher::string(SYSTEM_WRITE) + "/ps2_netemu.self", DATA }; }
 
+/* ---- re-signing the emulator -------------------------------------------------------- */
+// Fresh bytes for the new metadata keys. The timebase differs every boot; the keys only have to be valid and our own, and
+// the signature is left zero, so this is enough - nothing depends on a system randomness call.
+static void fill_random(selfcrypt::u8 *p, selfcrypt::u32 n)
+{
+	static selfcrypt::u64 counter = 0x9E3779B97F4A7C15ull;
+	while (n) {
+		selfcrypt::u64 tb;
+		asm volatile("mftb %0" : "=r"(tb));
+		const selfcrypt::u64 seed[3] = { tb, counter++, reinterpret_cast<selfcrypt::u64>(p) };
+		selfcrypt::Sha1 s;
+		s.add(reinterpret_cast<const selfcrypt::u8 *>(seed), sizeof(seed));
+		selfcrypt::u8 h[20];
+		s.done(h);
+		const selfcrypt::u32 take = n < 20 ? n : 20;
+		std::memcpy(p, h, take); p += take; n -= take;
+	}
+}
+
+// The scetool keyfile the player put on a USB drive, or "" if none of the drives has one.
+static launcher::string usb_keyfile()
+{
+	using launcher::string;
+	static const char *const names[] = { "/irxme/keys", "/keys", "/irxme/keys.txt" };
+	for (int d = 0; d < 8; d++) {
+		const string dev = string("/dev_usb00") + char('0' + d);      // /dev_usb000 .. /dev_usb007
+		if (!launcher::is_folder(dev)) continue;
+		for (const char *n : names)
+			if (launcher::exists(dev + n)) return dev + n;
+	}
+	return "";
+}
+
 /* ---- webMAN, a small web server on the PS3 itself ------------------------------------- */
 static bool tell_webman(const launcher::string &image)      // returns when webMAN is done with it
 {
@@ -200,13 +238,37 @@ int main()
 		const bool go = ask(restoring ? "Restore the original?" : "Patch the PS2 emulator?", restoring ? "PS2 games run without our patch then.\nDon't switch the PS3 off." : "A backup is made first.\nDon't switch the PS3 off\nuntil this is done.",
 			restoring ? "Restore" : "Patch", "Back") & PAD_CTRL_CROSS;
 		if (!go) continue;
-		working(restoring ? "Restoring" : "Patching", "Don't switch the PS3 off.");
-		Error e;
-		{
+		Error e = nullptr;
+		if (restoring) {
+			working("Restoring", "Don't switch the PS3 off.");
 			Writable w;
-			e = !w.good ? "Can't open the system folder" : restoring ? restore(emulator()) : install(emulator(), f.patched);
+			e = !w.good ? "Can't open the system folder" : restore(emulator());
+		} else {
+			// The LV2 key: kept from an earlier install, or read once from a scetool keyfile on a USB drive.
+			u8 erk[32], riv[16];
+			const string stock = string(SYSTEM_READ) + "/ps2_netemu.self";
+			if (have_keys(DATA)) e = load_keys(DATA, erk, riv) ? nullptr : "Can't read the saved keys";
+			else {
+				working("Looking for keys", "");
+				const string kf = usb_keyfile();
+				e = kf.empty() ? "No keys on any USB drive" : import_keys(kf, stock, DATA, erk, riv);
+			}
+			if (!e) {                                              // decrypt, patch and re-sign on the console itself
+				working("Patching", "Don't switch the PS3 off.");
+				const string source = f.state == State::OURS ? emulator().backup() : stock;      // update re-patches the original
+				e = make_patched_self(source, erk, riv, std::vector<u8>(payload_raw, payload_end), fill_random, f.patched);
+			}
+			if (!e) {
+				Writable w;
+				e = !w.good ? "Can't open the system folder" : install(emulator(), f.patched);
+			}
 		}
-		if (e) ask(e, "Nothing was changed.", nullptr, "Back", true);
+		if (e) {
+			const char *hint = !restoring && std::strcmp(e, "No keys on any USB drive") == 0
+				? "Put your scetool keys file on a USB\ndrive as irxme/keys, then try again."
+				: "Nothing was changed.";
+			ask(e, hint, nullptr, "Back", true);
+		}
 		f = find(IMAGES, DATA, SYSTEM_READ);
 		says = e ? "Oh no." : "Done."; bad = e;
 	}

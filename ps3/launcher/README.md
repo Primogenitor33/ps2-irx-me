@@ -3,16 +3,19 @@
 For all steps in order see [`ps3/README.md`](../README.md).
 
 For PS3s with custom firmware and Cobra. The goal: the original disc image, mods in a folder on the PS3's hard drive as on a USB drive for a
-PS2, and mods that can save. What is missing for that is a patch for the PS3's PS2 emulator, `ps2_netemu`. Until there is one, the launcher
-only shows what is ready and mounts the disc image through webMAN. The first version ran on a real PS3 (firmware 4.91, Cobra 8.5, webMAN MOD
-1.47.46), but couldn't mount: webMAN's `/mount.ps3` does nothing while a program runs, `/mount_ps3` does. That is fixed, and so far only tested
-on a PC. Whether the right disc is mounted is asked from Cobra, not from webMAN.
+PS2, and mods that can save. That needs a patch inside the PS3's PS2 emulator, `ps2_netemu`, which runs in its own lpar, so the launcher makes
+it on the console itself: it decrypts the console's own emulator, puts our code in, and signs it again, keeping a backup first. The LV2 key for
+that is the player's own - they put a scetool keyfile on a USB drive the first time, and the launcher keeps only the one key it needs for later
+updates. Nothing of Sony's is shipped. This whole path is tested on a PC, not yet on a real PS3. The first version ran on a real PS3 (firmware
+4.91, Cobra 8.5, webMAN MOD 1.47.46); webMAN's `/mount.ps3` does nothing while a program runs, `/mount_ps3` does, and whether the right disc is
+mounted is asked from Cobra, not webMAN.
 
 | On the PS3 | |
 |---|---|
 | `/dev_hdd0/PS2ISO` | The disc image, with any name. With several, left and right choose |
 | `/dev_hdd0/irxme/mods/p3fes` | The mods, the same folder as for a PS2 |
-| `/dev_hdd0/irxme` | Also the backup of the emulator, once it was patched |
+| `/dev_usbNNN/irxme/keys` | A scetool keyfile, read once to patch the emulator |
+| `/dev_hdd0/irxme` | The kept LV2 key, and the backup of the emulator once it was patched |
 
 The emulator can only open files that exist, and can't make them longer. So the launcher makes `overlay.vfs` with its full size. A new
 emulator is written next to the one in use, read again, and only then the two change names. Sony's emulator and keys are not part of this
@@ -34,8 +37,14 @@ set to its folder, and `$PS3DEV/bin` and `$PS3DEV/ppu/bin` in the `PATH`:
     g++ -std=c++23 -O2 -Iinclude -o test ps3/launcher/test.cpp && ./test
 
     mkdir -p build/ps3/USRDIR
-    ppu-g++ -std=c++23 -O2 -mcpu=cell -mhard-float -I$PSL1GHT/ppu/include -Ips3/launcher -o build/launcher.elf ps3/launcher/main.cpp \
-        -L$PSL1GHT/ppu/lib -lgcm_sys -lrsx -lsysutil -lio -lnet -lsysmodule -lm -lrt -llv2
+    # our code for the emulator, which the launcher embeds and installs (see ps3/emulator/README.md)
+    ppu-g++ -std=c++23 -O2 -mcpu=cell -msoft-float -mno-altivec -ffreestanding -fno-exceptions -fno-rtti \
+        -fno-asynchronous-unwind-tables -fno-stack-protector -fno-tree-loop-distribute-patterns -fno-builtin -nostdlib \
+        -Wl,-Ttext=0x47D0 -Wl,-e,0x47D0 -o build/payload.elf ps3/emulator/payload.cpp
+    ppu-objcopy -O binary -j .text build/payload.elf build/payload.bin
+    ppu-g++ -std=c++23 -O2 -mcpu=cell -mhard-float -I$PSL1GHT/ppu/include -I$PS3DEV/portlibs/ppu/include -Ips3/launcher \
+        -o build/launcher.elf ps3/launcher/main.cpp \
+        -L$PSL1GHT/ppu/lib -L$PS3DEV/portlibs/ppu/lib -lgcm_sys -lrsx -lsysutil -lio -lnet -lsysmodule -lm -lrt -llv2 -lz
     ppu-strip build/launcher.elf && sprxlinker build/launcher.elf
     make_self_npdrm build/launcher.elf build/ps3/USRDIR/EBOOT.BIN UP0001-IRXME0001_00-0000000000000000
     cp ps3/launcher/ICON0.PNG build/ps3/

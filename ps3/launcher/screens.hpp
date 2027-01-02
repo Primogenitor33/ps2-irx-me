@@ -19,7 +19,7 @@ struct Found {
 		at = (at + images.size() + by) % images.size();
 		return true;
 	}
-	bool can_install() const { return !patched.empty() && (state == State::KNOWN || state == State::OURS); }
+	bool can_install() const { return state == State::KNOWN || state == State::OURS; }      // the launcher builds `patched` itself
 	bool can_restore() const { return state == State::OURS; }
 	Error problem() const                                    // why the game can't start with mods
 	{
@@ -33,7 +33,7 @@ inline Found find(const string &images, const string &data, const string &system
 	f.images = images_of(games[0], images);
 	f.at = chosen(f.images, data);
 	f.mods = mods_of(games[0], data);
-	if (right_version(data + "/ps2_netemu.irxme.self", true)) f.patched = data + "/ps2_netemu.irxme.self";
+	f.patched = data + "/ps2_netemu.irxme.self";            // the launcher builds it here at install time
 	return f;
 }
 
