@@ -267,7 +267,9 @@ what the TV shows with `screen = log` or `screen = test` helps.
 
 ## Mods on the disc
 
-A prototype for the PS2 emulator of a PS3, which has neither `host:` nor Neutrino. So far it only ran in PCSX2, and only with Persona 3 FES.
+A prototype for the PS2 emulator of a PS3, which has neither `host:` nor Neutrino. Only Persona 3 FES. It starts on a real PS3
+(custom firmware, `ps2_netemu` build 17495) and its plugins run there. Longer play hasn't been checked, everything else only ran in PCSX2.
+Mods in a folder on the PS3's hard drive are the plan instead, see [`ps3/launcher`](../ps3/launcher/README.md).
 
     irxme build p3fes
     irxme disc build p3fes game.iso MODS new.iso
@@ -289,8 +291,8 @@ What the PS3 Developer wiki says about that emulator (`ps2_netemu`), none of it 
   Command 0x21 with 0 takes part of that away, and games that load code while running have trouble with it. Sony's own config for Persona
   3 FES (it was sold for the PS3) has that command, so leave it out. The rest of that config fits our program.
 - If hooks still fail, command 0x01 with 0x0E makes the emulator translate everything again when the game reaches an address.
-- It can emulate a PS2 hard disk from a file `IMAGE.DAT`. Byte 0x2C of `ps2bootparam.dat` turns that on and holds its size in GB. How to set
-  that for an image started by other means than Sony's is still open.
+- It has no virtual PS2 hard disk: build 17495 has nothing in it about one. Only the emulator of the first PS3s, with a PS2's chips inside, knows
+  `IMAGE.DAT`. So "Mods on a hard disk image" is no way for newer PS3s.
 - Command 0x28 with 0 makes seeking instant. Mods and game files lie far apart on the disc.
 
 ### Mods on a hard disk image

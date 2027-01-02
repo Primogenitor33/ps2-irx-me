@@ -1,0 +1,197 @@
+// The PS3 launcher: TV, controller, the system's folder and webMAN, which starts the game.
+//
+// Everything that changes files is in core.hpp, what the screens show in screens.hpp.
+#include <arpa/inet.h>
+#include <cctype>
+#include <io/pad.h>
+#include <malloc.h>
+#include <net/net.h>
+#include <netinet/in.h>
+#include <ppu-lv2.h>
+#include <rsx/rsx.h>
+#include <sys/socket.h>
+#include <sysutil/sysutil.h>
+#include <sysutil/video.h>
+#include <unistd.h>
+#include "screens.hpp"
+
+asm(".section .rodata\n.balign 16\n"
+    ".globl letters_raw\nletters_raw: .incbin \"ps3/launcher/look/letters.raw\"\n"
+    ".globl ps2_raw\nps2_raw: .incbin \"ps3/launcher/look/ps2.raw\"\n.previous");
+
+constexpr char DATA[] = "/dev_hdd0/irxme", IMAGES[] = "/dev_hdd0/PS2ISO";
+constexpr char SYSTEM_READ[] = "/dev_flash/ps2emu", SYSTEM_WRITE[] = "/dev_blind/ps2emu";      // the same place
+
+static bool leaving;                                      // the player chose "Quit Game" in the PS3's own menu
+static void system_event(u64 what, u64, void *) { if (what == SYSUTIL_EXIT_GAME) leaving = true; }
+
+/* ---- TV: 720p if it can, otherwise our picture is scaled ------------------------- */
+namespace tv {
+static gcmContextData *context;
+static u32 *buffers[2];
+static int width, height, next;
+static bool open()
+{
+	constexpr u32 SIZE = 1024 * 1024;
+	void *shared = memalign(SIZE, SIZE);
+	videoState state;
+	videoResolution size;
+	videoConfiguration wanted{};
+	if (!shared || rsxInit(&context, 0x10000, SIZE, shared) || !context || videoGetState(0, 0, &state)) return false;
+	wanted.resolution = videoGetResolutionAvailability(0, VIDEO_RESOLUTION_720, VIDEO_ASPECT_AUTO, 0) == 1 ? VIDEO_RESOLUTION_720 : state.displayMode.resolution;
+	if (videoGetResolution(wanted.resolution, &size)) return false;
+	width = size.width; height = size.height;
+	wanted.format = VIDEO_BUFFER_FORMAT_XRGB;
+	wanted.pitch = width * 4;
+	if (videoConfigure(0, &wanted, nullptr, 0)) return false;
+	gcmSetFlipMode(GCM_FLIP_VSYNC);
+	for (int i = 0; i < 2; i++) {
+		u32 offset;
+		buffers[i] = static_cast<u32 *>(rsxMemalign(64, width * height * 4));
+		if (!buffers[i] || rsxAddressToOffset(buffers[i], &offset) || gcmSetDisplayBuffer(i, offset, width * 4, width, height)) return false;
+		std::memset(buffers[i], 0, width * height * 4);
+	}
+	gcmResetFlipStatus();
+	return true;
+}
+static void show()
+{
+	using look::picture;
+	u32 *to = buffers[next];
+	if (width == look::W && height == look::H) std::memcpy(to, picture, sizeof(picture));
+	else for (int y = 0; y < height; y++) {
+		const u32 v = y * ((look::H - 1) * 256 / height), fy = v & 255;
+		const u32 *a = picture[v >> 8], *b = picture[(v >> 8) + 1];
+		for (int x = 0; x < width; x++) {
+			const u32 u = x * ((look::W - 1) * 256 / width), i = u >> 8, fx = u & 255;
+			auto between = [](u32 p, u32 q, u32 k) { return (((p & 0xFF00FF) * (256 - k) + (q & 0xFF00FF) * k) >> 8 & 0xFF00FF) | (((p & 0xFF00) * (256 - k) + (q & 0xFF00) * k) >> 8 & 0xFF00); };
+			*to++ = between(between(a[i], a[i + 1], fx), between(b[i], b[i + 1], fx), fy);
+		}
+	}
+	gcmResetFlipStatus();
+	if (!gcmSetFlip(context, next)) { rsxFlushBuffer(context); gcmSetWaitFlip(context); }
+	for (int i = 0; i < 500 && gcmGetFlipStatus(); i++) usleep(200);      // not forever
+	next ^= 1;
+}
+}
+
+/* ---- controller ------------------------------------------------------------------ */
+static u32 pressed()                                      // once per press, of any controller
+{
+	static u32 held;
+	u32 now = 0;
+	padInfo info;
+	ioPadGetInfo(&info);
+	for (int i = 0; i < MAX_PADS; i++) {
+		static padData data[MAX_PADS];
+		if (!info.status[i]) { data[i] = {}; continue; }
+		padData fresh{};
+		if (!ioPadGetData(i, &fresh) && fresh.len > 0) data[i] = fresh;      // no data: nothing changed
+		now |= data[i].button[3];
+	}
+	const u32 result = now & ~held;
+	held = now;
+	if (result) look::shake();
+	return result;
+}
+/* Draws until one of these buttons is pressed. */
+template <class Draw> static u32 wait_for(u32 buttons, look::Mood mood, Draw draw)
+{
+	while (!leaving) {
+		sysUtilCheckCallback();
+		look::roll(mood);
+		draw();
+		tv::show();
+		if (const u32 b = pressed() & buttons) return b;
+	}
+	return PAD_CTRL_CIRCLE;
+}
+static u32 ask(const char *title, const char *more, const char *cross, const char *circle, bool bad = false)
+{
+	return wait_for((cross ? PAD_CTRL_CROSS : 0) | (circle ? PAD_CTRL_CIRCLE : 0), bad ? look::IRKED : look::WAITING, [&] { launcher::message(title, more, cross, circle, bad); });
+}
+static void working(const char *title, const char *more) { for (int i = 0; i < 2; i++) { launcher::message(title, more, nullptr, nullptr); tv::show(); } }
+
+/* ---- the system's folder ------------------------------------------------------------ */
+/* /dev_flash can only be read. The same drive is opened once more for writing, and closed again right after. */
+struct Writable {
+	bool good;
+	Writable()
+	{
+		lv2syscall8(837, reinterpret_cast<u64>("CELL_FS_IOS:BUILTIN_FLSH1"), reinterpret_cast<u64>("CELL_FS_FAT"), reinterpret_cast<u64>("/dev_blind"), 0, 0, 0, 0, 0);
+		good = launcher::is_folder(SYSTEM_WRITE);               // it may have been open already
+	}
+	~Writable() { lv2syscall3(838, reinterpret_cast<u64>("/dev_blind"), 0, 1); }
+};
+static launcher::Emulator emulator() { return { launcher::string(SYSTEM_WRITE) + "/ps2_netemu.self", DATA }; }
+
+/* ---- webMAN, a small web server on the PS3 itself ------------------------------------- */
+static bool tell_webman(const launcher::string &path)
+{
+	launcher::string request = "GET /mount.ps3";
+	for (const unsigned char c : path) {
+		if (std::isalnum(c) || std::strchr("/._-", c)) { request += static_cast<char>(c); continue; }
+		request += '%'; request += "0123456789ABCDEF"[c >> 4]; request += "0123456789ABCDEF"[c & 15];
+	}
+	request += " HTTP/1.0\r\n\r\n";
+	if (netInitialize()) return false;
+	const int s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+	if (s < 0) return false;
+	sockaddr_in to{};
+	to.sin_family = AF_INET; to.sin_port = htons(80); to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	char answer[64] = "";
+	const timeval limit{ 20, 0 };
+	setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit));
+	const bool good = !connect(s, reinterpret_cast<sockaddr *>(&to), sizeof(to)) && send(s, request.data(), request.size(), 0) == static_cast<int>(request.size())
+		&& recv(s, answer, sizeof(answer) - 1, 0) > 12 && !std::memcmp(answer, "HTTP/", 5) && std::strstr(answer, " 200");
+	close(s);
+	return good;
+}
+
+int main()
+{
+	using namespace launcher;
+	sysUtilRegisterCallback(SYSUTIL_EVENT_SLOT0, system_event, nullptr);
+	if (!tv::open()) return 1;
+	ioPadInit(7);
+	working("Looking around", "");
+	make_folder(DATA);
+	if (exists(string(SYSTEM_READ) + "/ps2_netemu.self.before") || exists(string(SYSTEM_READ) + "/ps2_netemu.self.irxme")) {
+		Writable w;                                             // the power failed during the last change
+		const Error e = w.good ? recover(emulator()) : "Can't open the system folder";
+		if (e) ask(e, "The last change wasn't finished.\nPS2 games may not start.", "Go On", nullptr, true);
+	}
+	Found f = find(IMAGES, DATA, SYSTEM_READ);
+	const char *says = "What now?";
+	bool bad = false;
+	while (!leaving) {
+		const u32 b = wait_for(PAD_CTRL_CROSS | PAD_CTRL_SQUARE | PAD_CTRL_TRIANGLE | PAD_CTRL_CIRCLE, bad ? look::IRKED : look::BORED, [&] { menu(f, says, bad); });
+		says = "What now?"; bad = false;
+		if (b & PAD_CTRL_CIRCLE) break;
+		if (b & PAD_CTRL_CROSS) {
+			if (f.image.empty()) { says = "Oh no."; bad = true; continue; }
+			if (f.problem() && !(ask("Start without mods?", f.problem(), "Start", "Back") & PAD_CTRL_CROSS)) continue;
+			working("Starting", "");
+			if (!f.problem()) if (Error e = prepare_overlay(f.mods.folder)) ask(e, "Mods can't save.", "Go On", nullptr, true);
+			if (!tell_webman(f.image)) { ask("webMAN doesn't answer", "It has to be installed and running,\nbecause it starts the ISO.", nullptr, "Back", true); continue; }
+			ask("The game is ready", "Start it in the PS3's menu,\nwhere a disc would be.", "PS3 Menu", nullptr);
+			break;
+		}
+		const bool restoring = b & PAD_CTRL_TRIANGLE;
+		if (restoring ? !f.can_restore() : !f.can_install()) continue;
+		const bool go = ask(restoring ? "Restore the original?" : "Patch the PS2 emulator?", restoring ? "PS2 games run without our patch then.\nDon't switch the PS3 off." : "A backup is made first.\nDon't switch the PS3 off\nuntil this is done.",
+			restoring ? "Restore" : "Patch", "Back") & PAD_CTRL_CROSS;
+		if (!go) continue;
+		working(restoring ? "Restoring" : "Patching", "Don't switch the PS3 off.");
+		Error e;
+		{
+			Writable w;
+			e = !w.good ? "Can't open the system folder" : restoring ? restore(emulator()) : install(emulator(), f.patched);
+		}
+		if (e) ask(e, "Nothing was changed.", nullptr, "Back", true);
+		f = find(IMAGES, DATA, SYSTEM_READ);
+		says = e ? "Oh no." : "Done."; bad = e;
+	}
+	ioPadEnd();
+	return 0;
+}

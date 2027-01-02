@@ -23,9 +23,12 @@
 **Mods on the disc (prototype)**
 
 - `irxme disc build` makes a copy of your disc image that has the mods in it and loads them by itself, meant for a PS3's PS2 emulator. Persona 3
-  FES runs that way in PCSX2, nobody has tried it on a PS3 yet. See "Mods on the disc" in `docs/HARDWARE.md`.
+  FES starts that way on a real PS3 too, with its plugins. See "Mods on the disc" in `docs/HARDWARE.md`.
 - `irxme disc hdd` makes the image of a PS2 hard disk with the mods on it. That disc image uses it if there is one, so mods can change
   without a new disc image, and can save.
+
+- A first launcher for the PS3, in `ps3/launcher`. It shows what is ready and starts the disc image through webMAN. It can't load mods from
+  the PS3's hard drive yet, and hasn't run on a PS3.
 
 ## 1.1.0
 
