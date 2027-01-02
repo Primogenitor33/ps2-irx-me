@@ -1,10 +1,12 @@
 // Puts the sectors named in disc.map into what the emulator reads from the disc. Runs inside ps2_netemu, and in test.cpp on a PC.
 //
 // Called by the thread that reads the disc and also handles the memory card files, so only one call runs at a time, and files may be opened.
-// Everything that belongs to the emulator comes in through Host: open, open_map, close, read, and image, the
+// Everything that belongs to the emulator comes in through Host: open, open_map, close, read, write, what usb.hpp needs, and image, the
 // original way to read the disc.
 #pragma once
 #include "map.hpp"
+#include "save.hpp"
+#include "usb.hpp"
 
 namespace discmap {
 inline u32 big(const u8 *p) { return static_cast<u32>(p[0]) << 24 | static_cast<u32>(p[1]) << 16 | static_cast<u32>(p[2]) << 8 | p[3]; }
@@ -14,11 +16,14 @@ inline void zero(u8 *p, u64 n) { for (; n; n--) { *p++ = 0; asm volatile("" : : 
 struct State {                                            // zero at first
 	u8 page[PAGE], index[MOST_PAGES * 4];                    // one page of the ranges, and the first sector of each page
 	u8 name[256], one[SECTOR], two[SECTOR];
+	u8 bytes[discsave::SECTOR];                               // see save.hpp
 	u64 image, size;                                         // bytes of the disc image, and of the disc with the mods
 	u32 ranges, ranges_at, paths_at;
 	u32 have_page, have_name;                                // which page and path are loaded, + 1
+	u32 save, save_path, cursor;
 	int map, file;                                           // open files
-	bool on, file_open;
+	bool on, file_open, loaded;                              // loaded: bytes has something to write
+	usbdisk::State usb;
 };
 
 template <class Host> struct Disc {
@@ -41,11 +46,14 @@ template <class Host> struct Disc {
 		if (host.read(s.map, 0, s.one, SECTOR) != static_cast<int>(SECTOR)) return false;
 		s.size = static_cast<u64>(big(h + 12)) * SECTOR; s.image = big64(h + 16);
 		s.ranges = big(h + 24); s.ranges_at = big(h + 28); s.paths_at = big(h + 32);
-		const u32 pages = (s.ranges + PAGE / 16 - 1) / (PAGE / 16);
+		s.save = big(h + 36); s.save_path = big(h + 40);
+		const u32 pages = (s.ranges + PAGE / 16 - 1) / (PAGE / 16), usb = big(h + 44);
 		if (big64(h) != MAGIC || big(h + 8) != VERSION || s.image != image || !s.ranges || pages > MOST_PAGES) return false;
 		if (host.read(s.map, SECTOR, s.one, SECTOR) != static_cast<int>(SECTOR) || host.read(fd, 16 * SECTOR, s.two, SECTOR) != static_cast<int>(SECTOR)) return false;
 		for (u32 i = 0; i < SECTOR; i++) if (s.one[i] != s.two[i]) return false;      // another game of the same size
 		s.have_page = s.have_name = 0;
+		s.usb.mode = usbdisk::UNUSED;
+		if (usb) s.usb.mode = host.read(s.map, static_cast<u64>(s.paths_at) + usb, s.usb.path, sizeof(s.usb.path)) > 0 && !s.usb.path[sizeof(s.usb.path) - 1] ? usbdisk::NEW : usbdisk::OFF;
 		for (u32 i = 0; i < pages; i++) if (host.read(s.map, s.ranges_at + static_cast<u64>(i) * PAGE, s.index + i * 4, 4) != 4) return false;
 		return true;
 	}
@@ -84,10 +92,55 @@ template <class Host> struct Disc {
 		s.file_open = true; s.have_name = path + 1;
 		return s.file;
 	}
+	/* A sector of save.hpp. Never an error: whoever asks sees in the answer what is wrong. */
+	int save(u64 inside, u8 *to, int size)
+	{
+		using namespace discsave;
+		const int f = open(s.save_path);
+		if (s.usb.mode == usbdisk::NEW && !s.usb.started) s.usb.started = host.usb_start();      // long before the first write, drives take a while
+		const u32 n = static_cast<u32>(inside / discmap::SECTOR);
+		int got = 0;
+		if (n < SEEK) {
+			const u64 most = static_cast<u64>(SEEK) * discmap::SECTOR - inside, want = static_cast<u64>(size) < most ? static_cast<u64>(size) : most;
+			if (f >= 0) got = host.read(f, inside, to, static_cast<int>(want));
+			if (got < 0) got = 0;
+			zero(to + got, static_cast<u64>(size - got));
+			return size;
+		}
+		zero(to, static_cast<u64>(size));
+		if (inside % discmap::SECTOR || size != static_cast<int>(discmap::SECTOR)) return size;      // not one sector by itself: no command
+		if (n < BYTE) {                                         // LOAD and WRITE
+			const bool write = n >= WRITE;
+			const u64 at = static_cast<u64>(n < LOAD ? 0 : n - (write ? WRITE : LOAD)) * discsave::SECTOR;
+			if (n < LOAD) s.cursor = n - SEEK;
+			else {
+				s.cursor = 0;
+				if (f < 0) got = f;
+				else if (!write) { got = host.read(f, at, s.bytes, discsave::SECTOR); s.loaded = got == static_cast<int>(discsave::SECTOR); }
+				else if (!s.loaded) got = -1;
+				else if (s.usb.mode == usbdisk::UNUSED) got = host.write(f, at, s.bytes, discsave::SECTOR);
+				else {
+					usbdisk::Mirror<Host> usb{ s.usb, host };
+					const bool good = usb.prepare(MOST, [&](u32 sector, u8 *b) { return host.read(f, static_cast<u64>(sector) * discsave::SECTOR, b, discsave::SECTOR) == static_cast<int>(discsave::SECTOR); });
+					got = good && usb.save(static_cast<u32>(at / discsave::SECTOR), s.bytes) ? host.write(f, at, s.bytes, discsave::SECTOR) : -1;
+					if (got < 0) s.usb.mode = usbdisk::OFF;
+				}
+			}
+		} else if (n < CLEAR) add(n - BYTE);
+		else if (n == CLEAR) { zero(s.bytes, discsave::SECTOR); s.cursor = 0; s.loaded = true; }
+		else if (n >= PAIR && n < SECTORS) { add((n - PAIR) % 128); add((n - PAIR) / 128); }
+		for (u32 i = 0; i < 8; i++) to[i] = static_cast<u8>(0x4952584D45534156 >> (56 - 8 * i));      // discsave::MAGIC
+		little(to + AT_COMMAND, n); little(to + AT_CURSOR, s.cursor); little(to + AT_RESULT, static_cast<u32>(got)); little(to + AT_FOUND, f >= 0 && s.usb.mode != usbdisk::OFF);
+		for (u32 i = 0; i < discsave::SECTOR; i++) { to[BYTES + i] = s.bytes[i]; asm volatile("" : : : "memory"); }
+		return size;
+	}
+	void add(u32 b) { s.bytes[s.cursor] = static_cast<u8>(b); s.cursor = (s.cursor + 1) % discsave::SECTOR; }
+	static void little(u8 *p, u32 v) { for (int i = 0; i < 4; i++) p[i] = static_cast<u8>(v >> 8 * i); }
 	/* Like the emulator's own reading: returns the number of bytes, or an error below 0. */
 	int read(int fd, u64 at, u8 *to, int size)
 	{
 		if (!s.on || size <= 0) return host.image(fd, at, to, size);
+		if (s.save && at >= static_cast<u64>(s.save) * SECTOR && at < static_cast<u64>(s.save + discsave::SECTORS) * SECTOR) return save(at - static_cast<u64>(s.save) * SECTOR, to, size);
 		for (u64 left = static_cast<u64>(size); left; ) {
 			const u32 sector = static_cast<u32>(at / SECTOR);
 			const int i = find(sector);

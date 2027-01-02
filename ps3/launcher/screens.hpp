@@ -2,6 +2,7 @@
 #pragma once
 #include "core.hpp"
 #include "look.hpp"
+#include "saves.hpp"
 
 namespace launcher {
 /* What was found. Looking takes a moment, so only once at the start and after each change. */
@@ -12,6 +13,7 @@ struct Found {
 	std::size_t at = 0;                                      // the one to start
 	string patched;                                          // a finished emulator next to the launcher
 	Mods mods;
+	bool on_usb = false, drive = false;                      // where mods save: on a USB drive, and is there one
 	string image() const { return images.empty() ? "" : images[at]; }
 	bool next(int by)                                        // false if there is no other
 	{
@@ -26,7 +28,7 @@ struct Found {
 		return images.empty() ? "No Persona 3 FES ISO in PS2ISO" : mods.error ? mods.error : state != State::OURS ? "The emulator isn't patched" : nullptr;
 	}
 };
-inline Found find(const string &images, const string &data, const string &system)
+inline Found find(const string &images, const string &data, const string &system, bool drive)
 {
 	Found f{ { system + "/ps2_netemu.self", data } };
 	f.state = state(f.emulator);
@@ -34,6 +36,8 @@ inline Found find(const string &images, const string &data, const string &system
 	f.at = chosen(f.images, data);
 	f.mods = mods_of(games[0], data);
 	f.patched = data + "/ps2_netemu.irxme.self";            // the launcher builds it here at install time
+	f.on_usb = saves_on_usb(data);
+	f.drive = drive;
 	return f;
 }
 
@@ -57,7 +61,8 @@ inline void menu(const Found &f, const char *says, bool bad = false)
 		text(SMALL, LEFT + 36, 570, (count + ":  " + name).c_str(), WHITE, 530);
 	}
 	row(330, "Mods", f.mods.error ? f.mods.error : std::to_string(f.mods.plugins) + (f.mods.plugins == 1 ? " plugin" : " plugins"), !f.mods.error);
-	row(380, "Saves", f.mods.error ? "-" : exists(f.mods.folder + "/overlay.vfs") ? "Ready" : "Made at the start", f.mods.error ? -1 : 1);
+	row(380, "Mod saves", !f.on_usb ? "Internal storage" : f.drive ? "USB drive" : "USB drive not found", !f.on_usb || f.drive);
+	for (int s = -1; s <= 1; s += 2) for (int k = -1; k <= 1; k += 2) line(268 + k * 6.f, 370 + s * 5.f, 268, 370 + s * 11.f, 3, accent);      // up and down change it
 	static const char *const states[] = { "Not found", "Version not supported", "Original", "Patched" };
 	row(430, "Emulator", states[static_cast<int>(f.state)], f.state == State::OURS);
 	text(SMALL, LEFT, 520, f.problem() ? f.problem() : "Ready to play with mods", f.problem() ? accent : GREY, 560);
@@ -75,9 +80,12 @@ inline void message(const char *title, const char *more, const char *cross, cons
 	int y = 270;
 	for (const char *p = more; *p; y += 42) {
 		const char *end = std::strchr(p, '\n');
-		const string s(p, end ? end - p : std::strlen(p));
+		string s(p, end ? end - p : std::strlen(p));
+		const std::size_t whole = s.size();
+		while (width(TEXT, s.c_str()) > 560 && s.rfind(' ') != string::npos) s.resize(s.rfind(' '));      // the rest goes into the next line
 		text(TEXT, LEFT, y, s.c_str(), GREY, 560);
-		p += s.size() + (end != nullptr);
+		p += s.size();
+		if (s.size() < whole || end) p++;
 	}
 	int x = LEFT;
 	if (cross) x = button(x, CROSS, cross);

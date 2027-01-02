@@ -281,7 +281,7 @@ Mods in a folder on the PS3's hard drive are the plan instead, see [`ps3/launche
 - `DEV9.IRX`, `ATAD.IRX` and `HDDFS.IRX` (`hw/hddfs`), which do the same for mods on a [PS2 hard disk](#mods-on-a-hard-disk-image)
 - the mods in `mods/<game>`, after the game's files. Those stay where they were.
 
-An image larger than a DVD5 gets a header for a second layer. Nothing can be written to the disc: mods can't save settings, and to change
+An image larger than a DVD5 gets a header for a second layer. Nothing can be written to such a disc: mods can't save settings, and to change
 mods, build the image again. The emulator may know a game by its program, which is a different one now.
 
 What the PS3 Developer wiki says about that emulator (`ps2_netemu`), none of it tried with this yet:

@@ -15,7 +15,15 @@ mounted is asked from Cobra, not webMAN.
 | `/dev_hdd0/PS2ISO` | The disc image, with any name. With several, left and right choose |
 | `/dev_hdd0/irxme/mods/p3fes` | The mods, the same folder as for a PS2 |
 | `/dev_usbNNN/irxme/keys` | A scetool keyfile, read once to patch the emulator |
-| `/dev_hdd0/irxme` | The kept LV2 key, and the backup of the emulator once it was patched |
+| `/dev_usbNNN/irxme/saves/p3fes/overlay.vfs` | What mods saved, if "Mod saves" is set to the USB drive |
+| `/dev_hdd0/irxme` | The kept LV2 key, the backup of the emulator once it was patched, `disc.map`, and the settings |
+
+`disc.map` tells the patch where the mods are. The launcher makes it before the game starts, and again only when the disc image, the launcher, or
+the name or size of a mod's file changed.
+
+Up and down choose where mods save: on the PS3 or on a USB drive (FAT32). Each has its own saves. With the USB drive, the patched emulator
+writes to it while the game runs, so leave it in. A new drive begins with the saves on the PS3. If the drive is missing or taken out, mods get an
+error when they save, and nothing is saved on the PS3 instead.
 
 The emulator can only open files that exist, and can't make them longer. So the launcher makes `overlay.vfs` with its full size. A new
 emulator is written next to the one in use, read again, and only then the two change names. Sony's emulator and keys are not part of this
@@ -24,9 +32,11 @@ project and must not be added to it.
 | | |
 |---|---|
 | `core.hpp` | Finds game and mods, replaces the emulator. Runs on a PC too |
+| `prepare.hpp` | Makes `disc.map`, with [`layout.hpp`](../emulator/layout.hpp) |
+| `saves.hpp` | Mod saves on a USB drive |
 | `screens.hpp`, `look.hpp` | What the screens show, and how it is drawn |
 | `main.cpp` | TV, controller, system folder, webMAN |
-| `test.cpp` | Tests `core.hpp` on a PC, with a power cut after every write |
+| `test.cpp` | Tests all of that on a PC, with a power cut after every write |
 | `look/`, `overlay.inc` | Finished files. Photo and font are those of [`console/start/look`](../../console/start/look/README.md) |
 
 ## Building
@@ -36,6 +46,7 @@ set to its folder, and `$PS3DEV/bin` and `$PS3DEV/ppu/bin` in the `PATH`:
 
     g++ -std=c++23 -O2 -Iinclude -o test ps3/launcher/test.cpp && ./test
 
+    ./irxme build p3fes && ./irxme disc kit p3fes build/p3fes.kit      # our parts of the disc, in the launcher
     mkdir -p build/ps3/USRDIR
     # our code for the emulator, which the launcher embeds and installs (see ps3/emulator/README.md)
     ppu-g++ -std=c++23 -O2 -mcpu=cell -msoft-float -mno-altivec -ffreestanding -fno-exceptions -fno-rtti \

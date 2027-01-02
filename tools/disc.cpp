@@ -116,6 +116,8 @@ int disc_command(std::span<const std::string> a)
 		build_disc(find_game(a[1]), a[2], a[3], a[4]);
 	} else if (a.size() == 5 && a[0] == "map") {
 		build_disc(find_game(a[1]), a[2], a[3], a[4], true);
+	} else if (a.size() == 3 && a[0] == "kit") {
+		build_kit(find_game(a[1]), a[2]);
 	} else if ((a.size() == 4 || a.size() == 5) && a[0] == "hdd") {
 		build_disk(find_game(a[1]), a[2], a[3], a.size() == 5 ? static_cast<u32>(std::stoul(a[4])) : 0);
 	} else if (a.size() == 2 && a[0] == "entries") {
@@ -164,7 +166,8 @@ int disc_command(std::span<const std::string> a)
 		say("irxme disc ls game.iso [FOLDER]                    e.g. DATA.CVM/FIELD/SCRIPT\n"
 		    "irxme disc get game.iso PATH OUT\n"
 		    "irxme disc build GAME game.iso MODS OUT             a disc image with the mods in it, for a PS3\n"
-		    "irxme disc map GAME game.iso MODS disc.map          the same without a new image, for a patched PS3 emulator\n"
+		    "irxme disc kit GAME OUT                             what the PS3 launcher adds to this game, to build it\n"
+		    "irxme disc map GAME game.iso MODS disc.map          the list the PS3 launcher makes by itself, for tests\n"
 		    "irxme disc hdd GAME MODS IMAGE.DAT [GB]             a PS2 hard disk with the mods on it, for the same\n"
 		    "irxme disc entries game.iso                          Ratchet & Clank: what is where\n"
 		    "irxme disc entry game.iso POSITION OUT               Ratchet & Clank: get one, e.g. 38f6\n"

@@ -1,6 +1,8 @@
 // Tests what the PS3 launcher does with files, on a PC:
-//   g++ -std=c++23 -O2 -Iinclude -o test ps3/launcher/test.cpp && ./test [IMAGE.iso [ps2_netemu.self]]
-#include "core.hpp"
+//   g++ -std=c++23 -O2 -Iinclude -o test ps3/launcher/test.cpp && ./test [IMAGE.iso [ps2_netemu.self [p3fes.kit MODS disc.map]]]
+// The last three: does the launcher make the same disc.map as "irxme disc map"?
+#include "prepare.hpp"
+#include "saves.hpp"
 #include <irxme/vfs.hpp>
 #include <cstdlib>
 #include <filesystem>
@@ -33,11 +35,144 @@ struct Memory {
 	bool flush() { return true; }
 };
 
+static string text(const string &path) { string s(fs::exists(path) ? fs::file_size(path) : 0, 0); File f(path, "rb"); if (f.f) f.read(s.data(), s.size()); return s; }
+
+/* A small disc with one program, and a kit for it. */
+static void test_map(const string &root)
+{
+	using disclayout::Bytes;
+	disclayout::Kit kit{ "p3fes", "SLUS_216.21", { { 0x100000, 0x11111111 }, { 0x200000, 0x22222222 } }, { { "DEV9.IRX;1", Bytes(3000, 1) } }, Bytes(5000, 2) };
+	Bytes elf(4096, 0);
+	std::memcpy(elf.data(), "\x7f""ELF", 4);
+	disclayout::put(elf, 28, 52); elf[44] = 1;
+	const u32 part[8] = { 1, 1024, 0x100000, 0x100000, 3072, 3072, 7, 16 };
+	for (int i = 0; i < 8; i++) disclayout::put(elf, 52 + 4 * i, part[i]);
+	Bytes iso(64 * 2048, 0);
+	auto at = [&](u32 sector, const Bytes &b) { std::copy(b.begin(), b.end(), iso.begin() + sector * 2048); };
+	disclayout::Folder top{ "", nullptr, false, 20, 2048 };
+	top.above = &top;
+	top.files.push_back({ "SLUS_216.21;1", "", 4096, 30 });
+	Bytes volume(2048, 0);
+	volume[0] = 1; std::memcpy(&volume[1], "CD001", 5);
+	disclayout::put_both(volume, 158, 20); disclayout::put_both(volume, 166, 2048); disclayout::put(volume, 140, 18); disclayout::put_big(volume, 148, 19);
+	at(16, volume); at(20, disclayout::listing(top)); at(30, elf);
+	auto save = [&](const string &to) { put(to, string(iso.begin(), iso.end())); };
+	const string image = root + "/game.iso", map = root + "/disc.map";
+	save(image);
+	put(root + "/mods/p3fes/irxme/p3fes/plugins.txt", "a.irx\n"); put(root + "/mods/p3fes/a.bin", "12345");
+	const Mods mods = mods_of(games[0], root);
+	prepare_overlay(mods.folder);
+	Bytes packed = kit.pack();
+	string version = "1";
+	auto make = [&] { return prepare_map(packed, version, image, mods, root); };
+	auto made = [&] { const Prepared p = make(); return p.error.empty() && p.made && p.saves; };
+	auto stays = [&] { const Prepared p = make(); return p.error.empty() && !p.made && p.saves; };
+
+	expect("makes disc.map", made());
+	const string first = text(map);
+	expect("  names the mod's file", first.find("irxme/mods/p3fes/a.bin") != string::npos && first.find("irxme/mods/p3fes/overlay.vfs") != string::npos);
+	expect("  nothing changed: stays", stays() && text(map) == first);
+	put(mods.folder + "/a.bin", "54321");
+	expect("  a file as large as before: stays", stays());
+	put(mods.folder + "/overlay.vfs", "x");
+	expect("  mods saved something: stays", stays());
+	put(mods.folder + "/a.bin", "123456");
+	expect("  a larger file: made again", made() && text(map) != first);
+	put(mods.folder + "/new/b.bin", "1");
+	expect("  a new file: made again", made() && stays());
+	fs::remove_all(mods.folder + "/new");
+	expect("  a file less: made again", made());
+	const auto usb = [&] { const Prepared p = prepare_map(packed, version, image, mods, root, true); return p.error.empty() && p.saves ? 1 + p.made : 0; };
+	expect("  mods save on USB: made again, with both files", usb() == 2 && usb() == 1 && text(map).find(string("irxme/usb.vfs\0irxme/saves/p3fes/overlay.vfs\0", 43)) != string::npos);
+	expect("  and back", made() && text(map).find("usb.vfs") == string::npos);
+	version = "2";
+	expect("  a new launcher: made again", made() && stays());
+	kit.core[7]++; packed = kit.pack();
+	expect("  a new core: made again", made() && stays());
+	iso[16 * 2048 + 900] = 'y'; save(image);
+	expect("  another ISO: made again", made() && stays());
+	put(map, text(map).substr(0, 1000));
+	expect("  half of one: made again", made() && stays());
+
+	iso[16 * 2048 + 1] = 'x'; save(image);
+	const string before = text(map);
+	expect("  not an ISO: says so", !make().error.empty());
+	iso[16 * 2048 + 1] = 'C'; iso[20 * 2048] = 0; save(image); version = "3";
+	expect("  another game: says so, the old one stays", !make().error.empty() && text(map) == before);
+	at(20, disclayout::listing(top)); disclayout::put(iso, 30 * 2048 + 52 + 4, 0xFFFFFF00); save(image);
+	expect("  a damaged program: says so", !make().error.empty());
+	at(30, elf); save(image); version = "4";
+	const Bytes half(packed.begin(), packed.begin() + 4000);
+	expect("  a damaged kit: says so", !prepare_map(half, version, image, mods, root).error.empty());
+	expect("  start without mods", forget_map(root) && !exists(map) && forget_map(root));
+
+	string problem;
+	int cuts = 0;
+	for (int n = 0; problem.empty(); n++) {                   // the power fails after every write: never a wrong one that looks right
+		put(map, before);
+		may_write = cut; writes_left = n;
+		const Prepared p = make();
+		const bool finished = writes_left != 0;
+		may_write = nullptr;
+		if (finished) { if (!p.error.empty()) problem = p.error; break; }
+		cuts++;
+		if (exists(map) && text(map) != before) { const string now = text(map); if (!stays() || text(map) != now) problem = "a wrong one"; }
+		if (!make().error.empty() || !stays()) problem = "not after a power cut";
+	}
+	expect("  " + std::to_string(cuts) + " power cuts", problem.empty() && cuts > 3);
+}
+
+/* Saves on two PS3s and two USB drives. */
+static void test_saves(const string &root)
+{
+	const Game &g = games[0];
+	const string mods = root + "/mods", data = root + "/data", a = root + "/usb a", b = root + "/usb b", here = mods + "/overlay.vfs", there = a + "/" + usb_saves(g), copy = usb_copy(data);
+	fs::create_directories(root + "/blank");
+	prepare_overlay(root + "/blank");
+	const string blank = text(root + "/blank/overlay.vfs");
+	auto saved = [&](char c) { string s = blank; s[20000] = c; return s; };      // what a game leaves
+	auto reset = [&] { for (auto &n : { mods, data, a, b }) { fs::remove_all(n); fs::create_directories(n); } };
+	auto go = [&](const string &drive) { return prepare_usb(g, drive, mods, data); };
+
+	reset();
+	expect("saves: internal at first", !saves_on_usb(data) && set_saves_on_usb(data, true) && saves_on_usb(data) && set_saves_on_usb(data, false) && !saves_on_usb(data));
+	expect("  no USB drive: an error", usb_drive(g, {}).empty() && go("") && !exists(copy));
+	expect("  a new drive gets an empty file in full size", !go(a) && text(there) == blank && text(copy) == blank && !exists(here));
+	reset(); put(here, saved('1'));
+	expect("  or begins with what is on the PS3", !go(a) && text(there) == saved('1') && text(copy) == saved('1'));
+	put(there, saved('2'));                                 // the game writes there
+	expect("  then each has its own", !go(a) && text(there) == saved('2') && text(copy) == saved('2') && text(here) == saved('1'));
+	expect("  of two drives, the one with saves", usb_drive(g, { b, a }) == a && usb_drive(g, { b }) == b);
+	put(there, saved('3').substr(0, 500000));
+	expect("  a damaged file stays as it is", go(a) && text(there) == saved('3').substr(0, 500000) && text(copy) == saved('2'));
+
+	string problem;
+	int cuts = 0;
+	for (int k = 0; k < 3; k++) for (int n = 0; problem.empty(); n++) {      // the power fails after every write
+		reset();
+		if (k) put(here, saved('1'));
+		if (k == 2) { go(a); put(there, saved('2')); }
+		const string wanted = k == 0 ? blank : saved(k == 1 ? '1' : '2');
+		may_write = cut; writes_left = n;
+		go(a);
+		const bool finished = writes_left != 0;
+		may_write = nullptr;
+		if (!finished) cuts++;
+		if (k == 2 && text(there) != wanted) problem = "the drive's saves changed";
+		if (k && text(here) != saved('1')) problem = "the PS3's saves changed";
+		if (go(a) || text(there) != wanted || text(copy) != wanted) problem = "can't go on";
+		for (auto &f : { here, there, copy }) if (exists(f + ".new") || exists(f + ".before")) problem = "leftovers";
+		if (!problem.empty()) problem += ", case " + std::to_string(k) + ", cut after " + std::to_string(n);
+		if (finished) break;
+	}
+	expect("  " + std::to_string(cuts) + " power cuts: nothing lost", problem.empty() && cuts > 20);
+	if (!problem.empty()) std::cout << "     " << problem << '\n';
+}
+
 int main(int argc, char **argv)
 {
 	const string root = (fs::temp_directory_path() / "irxme-ps3-test").string();
 	fs::remove_all(root); fs::create_directories(root);
-	auto text = [](const string &path) { string s(fs::exists(path) ? fs::file_size(path) : 0, 0); File f(path, "rb"); if (f.f) f.read(s.data(), s.size()); return s; };
 
 	put(root + "/abc", "abc"); put(root + "/long", string(1000000, 'a'));
 	expect("SHA-256", hash(root + "/abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
@@ -58,6 +193,9 @@ int main(int argc, char **argv)
 	if (!same) for (u32 i = 0; i < 2; i++) { for (int k = 0; k < 32; k++) std::printf("%s0x%02X", k ? ", " : "\t{ ", static_cast<u8>(empty.bytes[i * SECOND_HEADER + k])); std::puts(" },"); }
 	put(m.folder + "/overlay.vfs", "the player's");
 	expect("  one that is there stays", !prepare_overlay(m.folder) && text(m.folder + "/overlay.vfs") == "the player's");
+
+	test_map(root + "/map");
+	test_saves(root + "/saves");
 
 	// ---- replacing the emulator, with a power cut after every single write
 	const string original = emulator('o'), cobra = emulator('c'), first = emulator('1', true), second = emulator('2', true);
@@ -136,6 +274,14 @@ int main(int argc, char **argv)
 		expect("finds the game", !images_of(games[0], fs::path(argv[1]).parent_path().string()).empty() && has_program(argv[1], "SLUS_216.21") && !has_program(argv[1], "SLUS_999.99"));
 	}
 	if (argc > 2) expect("knows the real emulator", right_version(argv[2]) && state({ argv[2], root + "/data2" }) == State::KNOWN);
+	if (argc > 5) {
+		const string kit = text(argv[3]), wanted = text(argv[5]);
+		Mods real{ argv[4] };
+		const Prepared p = prepare_map(disclayout::Bytes(kit.begin(), kit.end()), "1", argv[1], real, root);
+		string got = text(root + "/disc.map");
+		if (got.size() > 128) got.replace(disclayout::SIGN, disclayout::SIGN_SIZE, disclayout::SIGN_SIZE, 0);
+		expect("the same disc.map as the tool's" + (p.error.empty() ? "" : ": " + p.error), p.saves && got == wanted);
+	}
 	fs::remove_all(root);
 	std::cout << (failed ? "FAILED\n" : "all good\n");
 	return failed != 0;

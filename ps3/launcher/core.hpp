@@ -29,7 +29,7 @@ struct File {
 	File(const string &path, const char *mode) : f(*mode == 'r' || powered() ? std::fopen(path.c_str(), mode) : nullptr) {}
 	~File() { if (f) std::fclose(f); }
 	File(const File &) = delete;
-	bool at(u32 place) { return !std::fseek(f, static_cast<long>(place), SEEK_SET); }
+	bool at(u64 place) { return !std::fseek(f, static_cast<long>(place), SEEK_SET); }
 	bool read(void *p, std::size_t n) { return std::fread(p, 1, n, f) == n; }
 	bool write(const void *p, std::size_t n) { return powered() && std::fwrite(p, 1, n, f) == n; }
 	bool close() { FILE *old = f; f = nullptr; return !std::fclose(old); }      // errors may only show up here
@@ -116,6 +116,24 @@ inline bool copy(const string &from, const string &to)    // and reads it again
 		if (!b.close()) return false;
 	}
 	return hash(to) == wanted;
+}
+
+/* Puts a copy of one file in the place of another. If the power fails, finish_replacing() brings the old one back. */
+inline bool finish_replacing(const string &path)
+{
+	const string before = path + ".before", fresh = path + ".new";
+	if (exists(before) && !(exists(path) ? remove(before) : rename(before, path))) return false;
+	return !exists(fresh) || remove(fresh);
+}
+inline bool replace_by_copy(const string &from, const string &to)
+{
+	const string before = to + ".before", fresh = to + ".new";
+	if (!finish_replacing(to)) return false;
+	if (!copy(from, fresh)) { remove(fresh); return false; }
+	if (exists(to) && !rename(to, before)) return false;
+	if (!rename(fresh, to)) { finish_replacing(to); return false; }
+	if (exists(before)) remove(before);                      // if not, finish_replacing() does
+	return true;
 }
 
 /* ---- games and mods ------------------------------------------------------------- */
@@ -205,11 +223,11 @@ constexpr u32 OVERLAY_SIZE = 1024 * 1024, SECOND_HEADER = 16 * 512;
 inline constexpr u8 overlay_headers[2][32] = {
 #include "overlay.inc"
 };
-inline Error prepare_overlay(const string &mods)
+inline Error make_overlay(const string &path)               // unless there is one
 {
-	const string path = mods + "/overlay.vfs", fresh = path + ".new";
+	const string fresh = path + ".new";
+	if (!finish_replacing(path)) return "Can't read overlay.vfs";
 	if (exists(path)) return nullptr;                        // the player's. Damaged or not, we leave it alone
-	if (!is_folder(mods)) return "No mods folder";
 	{
 		File f(fresh, "wb");
 		if (!f.f) return "Can't make overlay.vfs";
@@ -223,6 +241,7 @@ inline Error prepare_overlay(const string &mods)
 	}
 	return rename(fresh, path) ? nullptr : "Can't make overlay.vfs";
 }
+inline Error prepare_overlay(const string &mods) { return is_folder(mods) ? make_overlay(mods + "/overlay.vfs") : "No mods folder"; }
 
 /* ---- the emulator ------------------------------------------------------------------- */
 /* Replacing it: the new one is written next to it and read again, then the two change names. Nothing ever writes into the one in use.

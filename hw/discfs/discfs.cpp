@@ -3,11 +3,14 @@
  * of a PS3, which has neither host: nor Neutrino. The loader in the game's program loads it from the disc.
  *
  * The game's disc driver does the reading. The folder is read once and kept as a list of name hashes, like in
- * irxmefs. Nothing can be written.
+ * irxmefs. Mods can save something if the patch for the PS3's emulator is there (ps3/emulator/save.hpp): it writes
+ * into overlay.vfs on the PS3's hard drive, which is laid over the folder like in irxmefs.
  */
 #define IRXME_ANY_GAME
 #include <irxme.hpp>
 #include <irxme/clean_start.hpp>
+#include <irxme/vfs.hpp>
+#include "../../ps3/emulator/save.hpp"
 extern "C" {
 #include <cdvdman.h>
 #include <intrman.h>
@@ -17,7 +20,7 @@ extern "C" {
 #include <thbase.h>
 #include <thsemap.h>
 }
-IRX_ID("discfs", 1, 0);
+IRX_ID("discfs", 1, 1);
 
 constexpr int MAX_FILES = 2048, MAX_OPEN = 8, MAX_DEPTH = 8, SECTOR = 2048;
 constexpr u32 CHUNK = 16;                // sectors per transfer, so the game gets its turn
@@ -145,50 +148,15 @@ static int walk(const Dir &top, Ent *out)
 	}
 	return n;
 }
-static int fs_start()
-{
-	Dir top;
-	int st;
-	if (!find_root(top)) { printf("[discfs] there is no folder %s on this disc\n", root); return -1; }
-	n_ents = walk(top, nullptr);
-	if (n_ents) {
-		CpuSuspendIntr(&st);
-		ents = (Ent *)AllocSysMemory(0, n_ents * sizeof(Ent), nullptr);
-		CpuResumeIntr(st);
-		if (!ents) { printf("[discfs] no memory for %d files\n", n_ents); return -1; }
-		n_ents = walk(top, ents);
-	}
-	printf("[discfs] host: is %s on the disc, %d files%s\n", root, n_ents, n_ents == MAX_FILES ? " (limit reached, some are missing)" : "");
-	return 1;
-}
 
-// ---- the "host" device ---------------------------------------------------------------
-struct Fd { const Ent *e; u32 pos; };
+// ---- open files ----------------------------------------------------------------------
+using irxme::vfs::File;
+struct Fd { Ent *e; File *file; u32 pos; bool used, writing, append, changed; };
 static Fd fds[MAX_OPEN];
-static int h_open(iop_file_t *f, const char *name, int flags)
+static u8 bounce[512] __attribute__((aligned(16)));
+static int read_below(Fd *x, u8 *p, int n)
 {
-	int r = -24;
-	if (flags & (O_WRONLY | O_CREAT | O_TRUNC)) return -30;
-	WaitSema(fs_sema);
-	if (!state) state = fs_start();
-	for (auto &x : fds) {
-		if (x.e) continue;
-		const u32 h = hash_path(name);
-		r = -2;
-		for (int i = 0; i < n_ents; i++) if (ents[i].hash == h) { x = { &ents[i], 0 }; f->privdata = &x; r = 0; break; }
-		break;
-	}
-	SignalSema(fs_sema);
-	return r;
-}
-static int h_close(iop_file_t *f) { ((Fd *)f->privdata)->e = nullptr; return 0; }
-static int h_read(iop_file_t *f, void *to, int n)
-{
-	Fd *x = (Fd *)f->privdata;
-	u8 *p = (u8 *)to;
 	int done = 0;
-	if (n < 0) return -22;
-	WaitSema(fs_sema);
 	if (x->pos >= x->e->size) n = 0;
 	else if ((u32)n > x->e->size - x->pos) n = x->e->size - x->pos;
 	while (done < n) {
@@ -206,22 +174,59 @@ static int h_read(iop_file_t *f, void *to, int n)
 		}
 		done += part; x->pos += part;
 	}
-	SignalSema(fs_sema);
 	return done || !n ? done : -5;
 }
-static int h_lseek(iop_file_t *f, int off, int whence)
+
+// ---- overlay.vfs, through the emulator's patch -----------------------------------------
+constexpr const char *overlay_name = discsave::NAME;
+struct Drive {
+	Fd at;
+	const u8 *ask(u32 command)               // a command is a sector that is read: never one from before
+	{
+		in_buffer = 0xFFFFFFFF;
+		return read_sectors(at.e->sector + command, buffer, 1) ? buffer : nullptr;
+	}
+	bool read(u32 sec, void *p, u32 n)
+	{
+		at.pos = sec * 512;
+		return read_below(&at, (u8 *)p, n * 512) == (int)(n * 512);
+	}
+	bool write(u32 sec, const void *p, u32 n)
+	{
+		for (u32 i = 0; i < n; i++) if (!discsave::Writer<Drive>{ *this }.write(sec + i, (const u8 *)p + i * 512)) return false;
+		return true;
+	}
+	bool flush() { return true; }
+};
+static Drive drive;
+static u32 size_of(Ent *e) { return e->size; }
+static bool whole(Ent *e)
 {
-	Fd *x = (Fd *)f->privdata;
-	const int p = whence == 0 ? off : whence == 1 ? (int)x->pos + off : (int)x->e->size + off;
-	if (p < 0) return -22;
-	return x->pos = (u32)p > x->e->size ? x->e->size : p;
+	if (e->size && discsave::Writer<Drive>{ drive }.ready()) return true;
+	printf("[discfs] mods can't save anything: %s\n", e->size ? "no overlay.vfs, or an emulator without the patch for it" : "no room on this disc");
+	return false;
 }
-template <int Result, class... A> static int always(A...) { return Result; }
-static iop_device_ops_t ops = {
-	.init = always<0>, .deinit = always<0>, .format = always<-48>, .open = h_open, .close = h_close, .read = h_read,
-	.write = always<-30>, .lseek = h_lseek, .ioctl = always<-48>, .remove = always<-30>, .mkdir = always<-30>,
-	.rmdir = always<-30>, .dopen = always<-48>, .dclose = always<-48>, .dread = always<-48>, .getstat = always<-48>,
-	.chstat = always<-48> };
+#define DRIVER "discfs"
+#include "../host_device.hpp"
+
+static int fs_start()
+{
+	Dir top;
+	int st;
+	if (!find_root(top)) { printf("[discfs] there is no folder %s on this disc\n", root); return -1; }
+	n_ents = walk(top, nullptr);
+	if (n_ents) {
+		CpuSuspendIntr(&st);
+		ents = (Ent *)AllocSysMemory(0, n_ents * sizeof(Ent), nullptr);
+		CpuResumeIntr(st);
+		if (!ents) { printf("[discfs] no memory for %d files\n", n_ents); return -1; }
+		n_ents = walk(top, ents);
+	}
+	start_overlay();
+	printf("[discfs] host: is %s on the disc, %d files%s\n", root, n_ents, n_ents == MAX_FILES ? " (limit reached, some are missing)" : "");
+	return 1;
+}
+
 static iop_device_t dev = { "host", IOP_DT_FS, 1, "Mods on the disc", &ops };
 
 extern "C" int _start(int argc, char *argv[])

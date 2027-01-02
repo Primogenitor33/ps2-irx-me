@@ -14,7 +14,9 @@ struct Header {
 	u64 magic;
 	u32 version, sectors;                                    // of the whole disc with the mods
 	u64 image;                                               // size of the disc image in bytes
-	u32 ranges, ranges_at, paths_at, zero;                   // how many, and where in this file in bytes. ranges_at at a multiple of PAGE
+	u32 ranges, ranges_at, paths_at;                         // how many, and where in this file in bytes. ranges_at at a multiple of PAGE
+	u32 save, save_path;                                     // the first sector of save.hpp, 0: mods can't save. And its file, from paths_at
+	u32 usb_path;                                            // the same file on a USB drive, 0: mods save on the PS3. See usb.hpp
 };
 /* In order of their sectors, none overlaps another. What is left of the last sector is zeros. */
 struct Range {
@@ -22,5 +24,5 @@ struct Range {
 	u32 path;                                                // from paths_at, 0: in this file
 	u32 from;                                                // the sector there
 };
-static_assert(sizeof(Header) == 40 && sizeof(Range) == 16);
+static_assert(sizeof(Header) == 48 && sizeof(Range) == 16);
 }

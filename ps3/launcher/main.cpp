@@ -14,6 +14,7 @@
 #include <sysutil/video.h>
 #include <unistd.h>
 #include "keystore.hpp"
+#include "prepare.hpp"
 #include "resign.hpp"
 #include "screens.hpp"
 
@@ -21,8 +22,9 @@ asm(".section .rodata\n.balign 16\n"
     ".globl letters_raw\nletters_raw: .incbin \"ps3/launcher/look/letters.raw\"\n"
     ".globl ps2_raw\nps2_raw: .incbin \"ps3/launcher/look/ps2.raw\"\n"
     ".globl payload_raw\npayload_raw: .incbin \"build/payload.bin\"\n"      // our code for the emulator, built first
+    ".globl kit_raw\nkit_raw: .incbin \"build/p3fes.kit\"\n.globl kit_end\nkit_end:\n"      // what goes onto the disc beside the mods
     ".globl payload_end\npayload_end:\n.previous");
-extern "C" const unsigned char payload_raw[], payload_end[];
+extern "C" const unsigned char payload_raw[], payload_end[], kit_raw[], kit_end[];
 
 constexpr char DATA[] = "/dev_hdd0/irxme", IMAGES[] = "/dev_hdd0/PS2ISO";
 constexpr char SYSTEM_READ[] = "/dev_flash/ps2emu", SYSTEM_WRITE[] = "/dev_blind/ps2emu";      // the same place
@@ -81,6 +83,12 @@ static void show()
 }
 
 /* ---- controller ------------------------------------------------------------------ */
+/* The library has the same numbers for the arrows and the other buttons: they come in two different bytes. */
+enum Press : u32 {
+	PRESS_LEFT = PAD_CTRL_LEFT << 8, PRESS_RIGHT = PAD_CTRL_RIGHT << 8, PRESS_UP = PAD_CTRL_UP << 8, PRESS_DOWN = PAD_CTRL_DOWN << 8,
+	PRESS_CROSS = PAD_CTRL_CROSS, PRESS_CIRCLE = PAD_CTRL_CIRCLE, PRESS_SQUARE = PAD_CTRL_SQUARE, PRESS_TRIANGLE = PAD_CTRL_TRIANGLE
+};
+static_assert(__builtin_popcount(PRESS_LEFT | PRESS_RIGHT | PRESS_UP | PRESS_DOWN | PRESS_CROSS | PRESS_CIRCLE | PRESS_SQUARE | PRESS_TRIANGLE) == 8);
 static u32 pressed()                                      // once per press, of any controller
 {
 	static u32 held;
@@ -92,7 +100,7 @@ static u32 pressed()                                      // once per press, of 
 		if (!info.status[i]) { data[i] = {}; continue; }
 		padData fresh{};
 		if (!ioPadGetData(i, &fresh) && fresh.len > 0) data[i] = fresh;      // no data: nothing changed
-		now |= data[i].button[3];
+		now |= (data[i].button[2] & 0xFF) << 8 | (data[i].button[3] & 0xFF);
 	}
 	const u32 result = now & ~held;
 	held = now;
@@ -109,11 +117,11 @@ template <class Draw> static u32 wait_for(u32 buttons, look::Mood mood, Draw dra
 		tv::show();
 		if (const u32 b = pressed() & buttons) return b;
 	}
-	return PAD_CTRL_CIRCLE;
+	return PRESS_CIRCLE;
 }
 static u32 ask(const char *title, const char *more, const char *cross, const char *circle, bool bad = false)
 {
-	return wait_for((cross ? PAD_CTRL_CROSS : 0) | (circle ? PAD_CTRL_CIRCLE : 0), bad ? look::IRKED : look::WAITING, [&] { launcher::message(title, more, cross, circle, bad); });
+	return wait_for((cross ? PRESS_CROSS : 0) | (circle ? PRESS_CIRCLE : 0), bad ? look::IRKED : look::WAITING, [&] { launcher::message(title, more, cross, circle, bad); });
 }
 static void working(const char *title, const char *more) { for (int i = 0; i < 2; i++) { launcher::message(title, more, nullptr, nullptr); tv::show(); } }
 
@@ -149,17 +157,18 @@ static void fill_random(selfcrypt::u8 *p, selfcrypt::u32 n)
 	}
 }
 
+static std::vector<launcher::string> usb_drives()
+{
+	std::vector<launcher::string> found;
+	for (char d = '0'; d < '8'; d++) if (launcher::is_folder(launcher::string("/dev_usb00") + d)) found.push_back(launcher::string("/dev_usb00") + d);
+	return found;
+}
+
 // The scetool keyfile the player put on a USB drive, or "" if none of the drives has one.
 static launcher::string usb_keyfile()
 {
-	using launcher::string;
 	static const char *const names[] = { "/irxme/keys", "/keys", "/irxme/keys.txt" };
-	for (int d = 0; d < 8; d++) {
-		const string dev = string("/dev_usb00") + char('0' + d);      // /dev_usb000 .. /dev_usb007
-		if (!launcher::is_folder(dev)) continue;
-		for (const char *n : names)
-			if (launcher::exists(dev + n)) return dev + n;
-	}
+	for (auto &drive : usb_drives()) for (const char *n : names) if (launcher::exists(drive + n)) return drive + n;
 	return "";
 }
 
@@ -211,32 +220,49 @@ int main()
 		const Error e = w.good ? recover(emulator()) : "Can't open the system folder";
 		if (e) ask(e, "The last change wasn't finished.\nPS2 games may not start.", "Go On", nullptr, true);
 	}
-	Found f = find(IMAGES, DATA, SYSTEM_READ);
+	auto look_around = [] { return find(IMAGES, DATA, SYSTEM_READ, !usb_drives().empty()); };
+	Found f = look_around();
 	const char *says = "What now?";
 	bool bad = false;
 	while (!leaving) {
-		const u32 b = wait_for(PAD_CTRL_CROSS | PAD_CTRL_SQUARE | PAD_CTRL_TRIANGLE | PAD_CTRL_CIRCLE | PAD_CTRL_LEFT | PAD_CTRL_RIGHT, bad ? look::IRKED : look::BORED, [&] { menu(f, says, bad); });
+		const u32 b = wait_for(PRESS_CROSS | PRESS_SQUARE | PRESS_TRIANGLE | PRESS_CIRCLE | PRESS_LEFT | PRESS_RIGHT | PRESS_UP | PRESS_DOWN, bad ? look::IRKED : look::BORED, [&] { menu(f, says, bad); });
 		says = "What now?"; bad = false;
-		if (b & PAD_CTRL_CIRCLE) break;
-		if (b & (PAD_CTRL_LEFT | PAD_CTRL_RIGHT)) {
-			if (f.next(b & PAD_CTRL_RIGHT ? 1 : -1)) choose(f.image(), DATA);
+		if (b & PRESS_CIRCLE) break;
+		if (b & (PRESS_LEFT | PRESS_RIGHT)) {
+			if (f.next(b & PRESS_RIGHT ? 1 : -1)) choose(f.image(), DATA);
 			continue;
 		}
-		if (b & PAD_CTRL_CROSS) {
+		if (b & (PRESS_UP | PRESS_DOWN)) {
+			if (!set_saves_on_usb(DATA, !f.on_usb)) { ask("Can't keep this setting", "Is the PS3's drive full?", nullptr, "Back", true); continue; }
+			f.on_usb = !f.on_usb;
+			f.drive = !usb_drives().empty();
+			continue;
+		}
+		if (b & PRESS_CROSS) {
 			if (f.images.empty()) { says = "Oh no."; bad = true; continue; }
-			if (f.problem() && !(ask("Start without mods?", f.problem(), "Start", "Back") & PAD_CTRL_CROSS)) continue;
+			if (f.problem() && !(ask("Start without mods?", f.problem(), "Start", "Back") & PRESS_CROSS)) continue;
+			if (f.problem()) {
+				if (!forget_map(DATA)) { ask("Can't switch the mods off", "disc.map can't be deleted.", nullptr, "Back", true); continue; }
+			} else {
+				working("Preparing the mods", "This takes longer after a change.");
+				const Error e = f.on_usb ? prepare_usb(games[0], usb_drive(games[0], usb_drives()), f.mods.folder, DATA) : prepare_overlay(f.mods.folder);
+				if (e && !(ask(e, "Mods can't save then.", "Start", "Back", true) & PRESS_CROSS)) continue;
+				if (e && f.on_usb) make_overlay(usb_copy(DATA));       // so that mods find what they saved the last time, or nothing
+				const Prepared p = prepare_map(disclayout::Bytes(kit_raw, kit_end), __DATE__ " " __TIME__, f.image(), f.mods, DATA, f.on_usb);
+				if (!p.error.empty()) { ask("Can't prepare the mods", p.error.c_str(), nullptr, "Back", true); continue; }
+				if (!p.saves && !(ask("Mods can't save", "There is no room left for that on\nthis disc.", "Start", "Back") & PRESS_CROSS)) continue;
+			}
 			working("Starting", "");
-			if (!f.problem()) if (Error e = prepare_overlay(f.mods.folder)) ask(e, "Mods can't save.", "Go On", nullptr, true);
 			if (!tell_webman(f.image())) { ask("webMAN doesn't answer", "It has to be installed and running,\nbecause it starts the ISO.", nullptr, "Back", true); continue; }
 			const Mount m = look_for(f.image());
 			if (m == Mount::NO) { ask("The ISO isn't mounted", "webMAN answered, but the PS3\nhas no disc from this ISO.", nullptr, "Back", true); continue; }
-			ask(m == Mount::YES ? "The game is ready" : "webMAN got the ISO", "Start it in the PS3's menu,\nwhere a disc would be.", "PS3 Menu", nullptr);
+			ask(m == Mount::YES ? "The game is ready" : "webMAN got the ISO", f.on_usb && f.drive && !f.problem() ? "Start it in the PS3's menu, where a\ndisc would be. Leave the USB drive in:\nmods save there while you play." : "Start it in the PS3's menu,\nwhere a disc would be.", "PS3 Menu", nullptr);
 			break;
 		}
-		const bool restoring = b & PAD_CTRL_TRIANGLE;
+		const bool restoring = b & PRESS_TRIANGLE;
 		if (restoring ? !f.can_restore() : !f.can_install()) continue;
 		const bool go = ask(restoring ? "Restore the original?" : "Patch the PS2 emulator?", restoring ? "PS2 games run without our patch then.\nDon't switch the PS3 off." : "A backup is made first.\nDon't switch the PS3 off\nuntil this is done.",
-			restoring ? "Restore" : "Patch", "Back") & PAD_CTRL_CROSS;
+			restoring ? "Restore" : "Patch", "Back") & PRESS_CROSS;
 		if (!go) continue;
 		Error e = nullptr;
 		if (restoring) {
@@ -269,7 +295,7 @@ int main()
 				: "Nothing was changed.";
 			ask(e, hint, nullptr, "Back", true);
 		}
-		f = find(IMAGES, DATA, SYSTEM_READ);
+		f = look_around();
 		says = e ? "Oh no." : "Done."; bad = e;
 	}
 	ioPadEnd();
