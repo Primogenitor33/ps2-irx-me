@@ -136,6 +136,7 @@ struct Host : Emulator {
 		for (const u64 end = now() + 2 * SECOND; usb.waiting; rest()) if (d.state != 2 || now() > end) { usb.waiting = 0; return -1; }
 		return usb.result ? -1 : static_cast<int>(usb.count);
 	}
+	const volatile u8 *memory() { return reinterpret_cast<const volatile u8 *>(0x400000000); }      // as the game's processor for drivers last wrote it back
 	void pause() { for (const u64 end = now() + SECOND / 10; now() < end; ) rest(); }
 	int open_map()                                          // a text would need r2
 	{

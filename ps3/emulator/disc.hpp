@@ -1,8 +1,8 @@
 // Puts the sectors named in disc.map into what the emulator reads from the disc. Runs inside ps2_netemu, and in test.cpp on a PC.
 //
 // Called by the thread that reads the disc and also handles the memory card files, so only one call runs at a time, and files may be opened.
-// Everything that belongs to the emulator comes in through Host: open, open_map, close, read, write, what usb.hpp needs, and image, the
-// original way to read the disc.
+// Everything that belongs to the emulator comes in through Host: open, open_map, close, read, write, what usb.hpp needs, image, the
+// original way to read the disc, and memory, where the game's memory for drivers is (2 MB).
 #pragma once
 #include "map.hpp"
 #include "save.hpp"
@@ -93,7 +93,7 @@ template <class Host> struct Disc {
 		return s.file;
 	}
 	/* A sector of save.hpp. Never an error: whoever asks sees in the answer what is wrong. */
-	int save(u64 inside, u8 *to, int size)
+	[[gnu::optimize("Os")]] int save(u64 inside, u8 *to, int size)      // for size: there isn't much room for our code
 	{
 		using namespace discsave;
 		const int f = open(s.save_path);
@@ -109,7 +109,9 @@ template <class Host> struct Disc {
 		}
 		zero(to, static_cast<u64>(size));
 		if (inside % discmap::SECTOR || size != static_cast<int>(discmap::SECTOR)) return size;      // not one sector by itself: no command
-		if (n < BYTE) {                                         // LOAD and WRITE
+		u32 number = 0;
+		if (n >= BLOCK && n < SECTORS) got = block(f, (n - BLOCK) * 256, number);
+		else if (n < BYTE) {                                    // LOAD and WRITE
 			const bool write = n >= WRITE;
 			const u64 at = static_cast<u64>(n < LOAD ? 0 : n - (write ? WRITE : LOAD)) * discsave::SECTOR;
 			if (n < LOAD) s.cursor = n - SEEK;
@@ -118,21 +120,55 @@ template <class Host> struct Disc {
 				if (f < 0) got = f;
 				else if (!write) { got = host.read(f, at, s.bytes, discsave::SECTOR); s.loaded = got == static_cast<int>(discsave::SECTOR); }
 				else if (!s.loaded) got = -1;
-				else if (s.usb.mode == usbdisk::UNUSED) got = host.write(f, at, s.bytes, discsave::SECTOR);
-				else {
-					usbdisk::Mirror<Host> usb{ s.usb, host };
-					const bool good = usb.prepare(MOST, [&](u32 sector, u8 *b) { return host.read(f, static_cast<u64>(sector) * discsave::SECTOR, b, discsave::SECTOR) == static_cast<int>(discsave::SECTOR); });
-					got = good && usb.save(static_cast<u32>(at / discsave::SECTOR), s.bytes) ? host.write(f, at, s.bytes, discsave::SECTOR) : -1;
-					if (got < 0) s.usb.mode = usbdisk::OFF;
-				}
+				else if (!to_usb(f, static_cast<u32>(at / discsave::SECTOR), s.bytes)) got = -1;
+				else if ((got = host.write(f, at, s.bytes, discsave::SECTOR)) < 0) lost();
 			}
 		} else if (n < CLEAR) add(n - BYTE);
 		else if (n == CLEAR) { zero(s.bytes, discsave::SECTOR); s.cursor = 0; s.loaded = true; }
-		else if (n >= PAIR && n < SECTORS) { add((n - PAIR) % 128); add((n - PAIR) / 128); }
+		else if (n >= PAIR) { add((n - PAIR) % 128); add((n - PAIR) / 128); }
 		for (u32 i = 0; i < 8; i++) to[i] = static_cast<u8>(0x4952584D45534156 >> (56 - 8 * i));      // discsave::MAGIC
-		little(to + AT_COMMAND, n); little(to + AT_CURSOR, s.cursor); little(to + AT_RESULT, static_cast<u32>(got)); little(to + AT_FOUND, f >= 0 && s.usb.mode != usbdisk::OFF);
+		little(to + AT_COMMAND, n); little(to + AT_CURSOR, s.cursor); little(to + AT_RESULT, static_cast<u32>(got)); little(to + AT_FOUND, f >= 0 && s.usb.mode != usbdisk::OFF); little(to + AT_NUMBER, number);
 		for (u32 i = 0; i < discsave::SECTOR; i++) { to[BYTES + i] = s.bytes[i]; asm volatile("" : : : "memory"); }
 		return size;
+	}
+	void lost() { if (s.usb.mode != usbdisk::UNUSED) s.usb.mode = usbdisk::OFF; }      // the drive has something that the copy doesn't
+	bool to_usb(int f, u32 sector, const u8 *bytes)          // true if there is nothing to do
+	{
+		if (s.usb.mode == usbdisk::UNUSED) return true;
+		usbdisk::Mirror<Host> usb{ s.usb, host };
+		return usb.prepare(discsave::MOST, [&](u32 at, u8 *b) { return host.read(f, static_cast<u64>(at) * discsave::SECTOR, b, discsave::SECTOR) == static_cast<int>(discsave::SECTOR); }) && usb.save(sector, bytes);
+	}
+	static bool same(const u8 *a, const u8 *b, u32 n) { for (u32 i = 0; i < n; i++) if (a[i] != b[i]) return false; return true; }
+	/* A discsave::Block. s.one gets its bytes, and s.two what the file has there now, because most of a table stays as it was. */
+	[[gnu::optimize("Os")]] int block(int f, u32 address, u32 &number)
+	{
+		using namespace discsave;
+		if (address + sizeof(Block) > MEMORY) return NOT_SEEN;
+		const volatile u8 *from = host.memory() + address;
+		auto word = [](const volatile u8 *p) { return p[0] | static_cast<u32>(p[1]) << 8 | static_cast<u32>(p[2]) << 16 | static_cast<u32>(p[3]) << 24; };
+		number = word(from + 4);
+		const u32 magic = word(from), sector = word(from + 8), which = word(from + 12), wanted = word(from + 16);
+		u32 sum = add_up(add_up(add_up(0x811C9DC5, number), sector), which);
+		for (u32 i = 0; i < BLOCK_BYTES; i++) s.one[i] = from[32 + i];
+		for (u32 i = 0; i < BLOCK_BYTES; i += 4) sum = add_up(sum, word(s.one + i));
+		if (magic != BLOCK_MAGIC || sum != wanted) return NOT_SEEN;
+		if (f < 0) return f;
+		const u64 at = static_cast<u64>(sector) * discsave::SECTOR;
+		if (sector % TOGETHER || sector >= MOST || s.usb.mode == usbdisk::OFF || host.read(f, at, s.two, BLOCK_BYTES) != static_cast<int>(BLOCK_BYTES)) return -1;
+		u32 first = BLOCK_BYTES, end = 0;
+		for (u32 i = 0; i < TOGETHER; i++) {
+			const u32 k = i * discsave::SECTOR;
+			if (!(which >> i & 1) || same(s.one + k, s.two + k, discsave::SECTOR)) continue;
+			if (!to_usb(f, sector + i, s.one + k)) { lost(); return -1; }
+			for (u32 x = k; x < k + discsave::SECTOR; x++) { s.two[x] = s.one[x]; asm volatile("" : : : "memory"); }
+			if (!end) first = k;
+			end = k + discsave::SECTOR;
+		}
+		if (!end) return BLOCK_BYTES;
+		const int size = static_cast<int>(end - first);         // and is it really there?
+		if (host.write(f, at + first, s.two + first, size) >= 0 && host.read(f, at + first, s.one + first, size) == size && same(s.one + first, s.two + first, end - first)) return BLOCK_BYTES;
+		lost();
+		return -1;
 	}
 	void add(u32 b) { s.bytes[s.cursor] = static_cast<u8>(b); s.cursor = (s.cursor + 1) % discsave::SECTOR; }
 	static void little(u8 *p, u32 v) { for (int i = 0; i < 4; i++) p[i] = static_cast<u8>(v >> 8 * i); }

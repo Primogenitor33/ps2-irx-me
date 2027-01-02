@@ -78,6 +78,8 @@ struct Memory {                                           // the hard drive, in 
 	int most = 0;
 	int writes_left = -1;                                    // then the power fails
 	std::vector<Stick *> sticks;
+	Bytes game = Bytes(discsave::MEMORY);                    // the game's memory as the emulator sees it
+	const volatile u8 *memory() { return game.data(); }
 	bool usb_start() { return true; }
 	u32 usb_drives() { u32 n = 0; for (u32 i = 0; i < sticks.size(); i++) n |= (sticks[i] != nullptr) << i; return n; }
 	int usb_bulk(u32 d, bool in, u8 *p, u32 n) { return sticks[d]->bulk(in, p, n); }
@@ -201,6 +203,15 @@ struct Game {
 	int trouble = 0;                                         // one in so many
 	std::mt19937 dice{ 3 };
 	u8 b[SECTOR];
+	int late = 0;                                            // one in so many times the emulator doesn't see everything yet
+	bool file(u32 sector, void *p, u32 n) { return d.read(iso, u64{first} * SECTOR + u64{sector} * 512, static_cast<u8 *>(p), static_cast<int>(n * 512)) == static_cast<int>(n * 512); }
+	u32 settle(const void *p, u32 size)
+	{
+		constexpr u32 AT = 0x54300;
+		if (late && dice() % static_cast<u32>(late) == 0) size = dice() % size;
+		std::memcpy(&d.host.game[AT], p, size);
+		return AT;
+	}
 	const u8 *ask(u32 n)
 	{
 		const bool odd = trouble && dice() % static_cast<u32>(trouble) == 0, twice = dice() % 2;
@@ -211,17 +222,14 @@ struct Game {
 };
 struct Saves {
 	discsave::Writer<Game> to;
-	bool read(u32 sector, void *p, u32 n)
-	{
-		Game &g = to.disc;
-		return g.d.read(g.iso, u64{g.first} * SECTOR + u64{sector} * 512, static_cast<u8 *>(p), static_cast<int>(n * 512)) == static_cast<int>(n * 512);
-	}
-	bool write(u32 sector, const void *p, u32 n)
-	{
-		for (u32 i = 0; i < n; i++) if (!to.write(sector + i, static_cast<const u8 *>(p) + i * 512)) return false;
-		return true;
-	}
-	bool flush() { return true; }
+	std::unique_ptr<discsave::Block> block = std::make_unique<discsave::Block>();
+	discsave::Gather<Game> gather{ to.disc };
+	Saves(Game &g) : to{ g } { gather.begin(block.get()); }
+	bool read(u32 sector, void *p, u32 n) { return gather.read(sector, p, n); }
+	bool write(u32 sector, const void *p, u32 n) { return gather.write(sector, p, n); }
+	bool flush() { return gather.flush(); }
+	bool now(u32 sector, const void *p, u32 n) { gather.failed = false; return write(sector, p, n) && flush(); }
+	void way(bool block_too) { gather.slow = 0; gather.failed = false; gather.block = nullptr; if (block_too) gather.begin(block.get()); }
 };
 struct Plain {                                            // the file itself, to make it
 	Bytes &b;
@@ -254,19 +262,40 @@ static void saving()
 	Disc<Memory> d{ *state, m };
 	check(d.start(f, iso.size()) == (IMAGE + discsave::SECTORS) * u64{SECTOR} && state->save == IMAGE, "the disc gets sectors for saving");
 	Game game{ d, f, IMAGE, 0, std::mt19937(3), {} };
-	Saves saves{ { game } };
+	Saves saves{ game };
 	check(saves.to.ready(), "the patch answers");
 
 	Bytes sector(512);
 	bool same = true;
-	for (int i = 0; i < 300 && same; i++) {
-		const u32 kind = dice() % 4, at = dice() % 2048;
-		for (auto &x : sector) x = static_cast<u8>(kind == 0 ? dice() : kind == 1 ? 32 + dice() % 90 : kind == 2 ? 0 : (dice() % 20 ? x : dice()));
-		game.trouble = i % 3 == 2 ? 2000 : 0;
-		same = saves.write(at, sector.data(), 1) && std::equal(sector.begin(), sector.end(), m.files[path].begin() + at * 512);
+	auto sectors = [&](int times, int trouble, const char *what) {
+		for (int i = 0; i < times && same; i++) {
+			const u32 kind = dice() % 4, at = dice() % 2048;
+			for (auto &x : sector) x = static_cast<u8>(kind == 0 ? dice() : kind == 1 ? 32 + dice() % 90 : kind == 2 ? 0 : (dice() % 20 ? x : dice()));
+			game.trouble = i % 3 == 2 ? trouble : 0;
+			same = saves.now(at, sector.data(), 1) && std::equal(sector.begin(), sector.end(), m.files[path].begin() + at * 512);
+		}
+		game.trouble = 0;
+		check(same, what);
+	};
+	saves.way(false); sectors(300, 2000, "300 sectors two bytes at a time, with lost and doubled reads");
+	saves.way(true); sectors(300, 20, "300 sectors from the game's memory, with lost and doubled reads");
+	check(!saves.gather.slow, "and never the slow way");
+	game.late = 3; sectors(300, 2000, "300 sectors when the memory is often out of date");
+	saves.way(true); game.late = 1; sectors(100, 2000, "100 sectors when it always is");
+	check(saves.gather.slow, "that is noticed, and goes the slow way");
+	game.late = 0; saves.way(true);
+	{
+		Bytes now = m.files[path], got(12 * 512);               // anything at all in any order, against a plain copy
+		for (int i = 0; i < 3000 && same; i++) {
+			const u32 n = 1 + dice() % 12, at = dice() % 40;
+			if (dice() % 2) { for (u32 k = 0; k < n * 512; k++) now[at * 512 + k] = static_cast<u8>(dice()); same = saves.write(at, &now[at * 512], n); }
+			else if (dice() % 9) same = saves.read(at, got.data(), n) && std::equal(got.begin(), got.begin() + n * 512, now.begin() + at * 512);
+			else same = saves.flush() && m.files[path] == now;
+		}
+		check(same && saves.flush() && m.files[path] == now, "what still waits is read too, and nothing gets lost");
+		for (u32 address : { discsave::MEMORY - 256u, 0u }) d.read(f, u64{IMAGE + discsave::BLOCK + address / 256} * SECTOR, got.data(), SECTOR);
+		check(m.files[path] == now, "a command without a block writes nothing");
 	}
-	game.trouble = 0;
-	check(same, "300 sectors, with lost and doubled reads");
 
 	m.files[path] = file;
 	const std::string text = "[settings]\nspeed = 2\nname = \"someone\"\nlist = [ 1, 2, 3 ]\n";
@@ -287,33 +316,44 @@ static void saving()
 		return b;
 	};
 	const Bytes small(text.begin(), text.end());
-	saves.to.asked = 0;
+	saves.gather.asked = 0;
 	check(save("settings.toml", small) && load("settings.toml") == small, "a settings file is saved and read again");
-	std::printf("     %zu bytes took %u reads", small.size(), saves.to.asked);
+	std::printf("     %zu bytes took %u reads", small.size(), saves.gather.asked);
 	Bytes changed = small; changed[19] = '3';
-	saves.to.asked = 0;
+	saves.gather.asked = 0;
 	check((std::puts(""), save("settings.toml", changed)) && load("settings.toml") == changed, "and changed");
 	Bytes large(20000);
 	for (auto &x : large) x = static_cast<u8>(dice());
-	saves.to.asked = 0;
+	saves.gather.asked = 0;
 	check(save("folder/large.bin", large) && load("folder/large.bin") == large && load("settings.toml") == changed, "a file with 20000 random bytes");
-	std::printf("     took %u reads\n", saves.to.asked);
+	std::printf("     took %u reads\n", saves.gather.asked);
+	{
+		auto t = std::make_unique<vfs::Table>();                // like a mod that writes single letters
+		vfs::Vfs<Saves> fs{ saves, *t };
+		vfs::File *x = nullptr;
+		saves.gather.asked = 0;
+		bool all = !fs.mount(2048) && !fs.create("letters.bin", x);
+		for (u32 i = 0; i < 3000 && all; i++) all = fs.write(*x, i, &large[i], 1) == 1;
+		check(all && !fs.finish(*x) && load("letters.bin") == Bytes(large.begin(), large.begin() + 3000), "3000 bytes, each one by itself");
+		std::printf("     took %u reads\n", saves.gather.asked);
+	}
 
 	const Bytes before = m.files[path];
 	bool whole = true;
 	int old = 0, fresh = 0;
 	for (int n = 0; n < 12 && whole; n++) {                  // the power fails after n sectors
-		m.files[path] = before; m.writes_left = n;
+		m.files[path] = before; m.writes_left = n; saves.way(n % 2); saves.gather.failed = false;
 		save("settings.toml", small);
 		m.writes_left = -1;
 		const Bytes now = load("settings.toml");
 		whole = (now == changed || now == small) && load("folder/large.bin") == large;
 		(now == small ? fresh : old)++;
 	}
+	saves.way(true);
 	check(whole && old && fresh, "a power failure at any point leaves the old file or the new one");
 
 	m.files[path] = Bytes(before.begin(), before.begin() + 64 * 1024);
-	check(!saves.write(200, sector.data(), 1) && m.files[path].size() == 64 * 1024, "a sector the file doesn't have is an error");
+	check(!saves.now(200, sector.data(), 1) && !saves.flush() && m.files[path].size() == 64 * 1024, "a sector the file doesn't have is an error");
 	state->have_name = 0; if (state->file_open) m.close(state->file); state->file_open = false;
 	const Bytes untouched = m.files[path];
 	Bytes many(4 * SECTOR, 1);
@@ -321,7 +361,7 @@ static void saving()
 	check(m.files[path] == untouched && std::ranges::all_of(many, [](u8 x) { return !x; }), "reading many sectors at once is no command");
 	state->have_name = 0; if (state->file_open) m.close(state->file); state->file_open = false;
 	m.files.erase(path);
-	check(!saves.to.ready() && !saves.write(40, sector.data(), 1) && saves.read(0, many.data(), 4) && !many[0], "without the file nothing can be saved, and nothing breaks");
+	check(!saves.to.ready() && !saves.now(40, sector.data(), 1) && saves.read(0, many.data(), 4) && !many[0], "without the file nothing can be saved, and nothing breaks");
 	check(d.read(f, 99 * SECTOR, many.data(), SECTOR) == static_cast<int>(SECTOR) && std::equal(many.begin(), many.begin() + SECTOR, iso.begin() + 99 * SECTOR), "the game's own sectors are as before");
 }
 
@@ -414,7 +454,7 @@ static void usb_saving()
 
 	struct Run {
 		Memory m; int f; std::unique_ptr<State> state = std::make_unique<State>(); Disc<Memory> d{ *state, m }; Game game; Saves saves;
-		Run(const Bytes &map, const Bytes &iso, const std::string &copy, const Bytes &file, std::vector<Stick *> sticks) : game{ d, 0, IMAGE, 0, std::mt19937(3), {} }, saves{ { game } }
+		Run(const Bytes &map, const Bytes &iso, const std::string &copy, const Bytes &file, std::vector<Stick *> sticks) : game{ d, 0, IMAGE, 0, std::mt19937(3), {} }, saves{ game }
 		{
 			m.files[MAP] = map; m.files["iso"] = iso; m.files[copy] = file; m.sticks = sticks;
 			f = m.open("iso"); d.start(f, iso.size()); game.iso = f;
@@ -515,6 +555,7 @@ struct Drive {
 		for (int i = 0; i < 8; i++) if (!files[i]) return (files[i] = std::fopen(name[0] == '/' ? name : (folder + "/" + name).c_str(), "rb")) ? i : -6;
 		return -1;
 	}
+	const volatile u8 *memory() { return nullptr; }
 	int open_map() { return open(MAP); }
 	void close(int f) { std::fclose(files[f]); files[f] = nullptr; }
 	int read(int f, u64 at, u8 *to, int size) { fseeko(files[f], static_cast<off_t>(at), SEEK_SET); return static_cast<int>(std::fread(to, 1, static_cast<std::size_t>(size), files[f])); }

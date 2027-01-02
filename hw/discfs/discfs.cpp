@@ -179,30 +179,46 @@ static int read_below(Fd *x, u8 *p, int n)
 
 // ---- overlay.vfs, through the emulator's patch -----------------------------------------
 constexpr const char *overlay_name = discsave::NAME;
+// The PS3 has its own small cache for the IOP's memory: 128 sets with 4 lines of 128 bytes, always the oldest one goes. A line belongs to the
+// set of its 512 bytes. So whatever is in a set is written back after reading eight other lines of it, from 64 KB and 128 KB further on.
+static u32 written_back(const void *p, u32 size)
+{
+	const u32 first = (u32)p & 0x1FFFFF;
+	asm volatile("" : : : "memory");            // everything is in there by now
+	for (u32 a = first & ~511; a < first + size; a += 512)
+		for (u32 i = 0; i < 8; i++) (void)*(const volatile u32 *)(0x80000000 | ((a + 0x10000 + i / 4 * 0x10000 + i % 4 * 128) & 0x1FFFFF));
+	return first;
+}
 struct Drive {
 	Fd at;
+	discsave::Gather<Drive> gather{ *this };
 	const u8 *ask(u32 command)               // a command is a sector that is read: never one from before
 	{
 		in_buffer = 0xFFFFFFFF;
 		return read_sectors(at.e->sector + command, buffer, 1) ? buffer : nullptr;
 	}
-	bool read(u32 sec, void *p, u32 n)
+	bool file(u32 sec, void *p, u32 n)
 	{
 		at.pos = sec * 512;
 		return read_below(&at, (u8 *)p, n * 512) == (int)(n * 512);
 	}
-	bool write(u32 sec, const void *p, u32 n)
-	{
-		for (u32 i = 0; i < n; i++) if (!discsave::Writer<Drive>{ *this }.write(sec + i, (const u8 *)p + i * 512)) return false;
-		return true;
-	}
-	bool flush() { return true; }
+	u32 settle(const void *p, u32 size) { return written_back(p, size); }
+	bool read(u32 sec, void *p, u32 n) { return gather.read(sec, p, n); }
+	bool write(u32 sec, const void *p, u32 n) { return gather.write(sec, p, n); }
+	bool flush() { return gather.flush(); }
 };
-static Drive drive;
+static constinit Drive drive{};
 static u32 size_of(Ent *e) { return e->size; }
 static bool whole(Ent *e)
 {
-	if (e->size && discsave::Writer<Drive>{ drive }.ready()) return true;
+	if (e->size && discsave::Writer<Drive>{ drive }.ready()) {
+		int st;
+		CpuSuspendIntr(&st);
+		void *p = AllocSysMemory(0, sizeof(discsave::Block), nullptr);      // at a multiple of 256, as the system does it
+		CpuResumeIntr(st);
+		if (p) drive.gather.begin((discsave::Block *)p);      // without it saving is only slow
+		return true;
+	}
 	printf("[discfs] mods can't save anything: %s\n", e->size ? "no overlay.vfs, or an emulator without the patch for it" : "no room on this disc");
 	return false;
 }

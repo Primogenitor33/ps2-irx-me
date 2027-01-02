@@ -2,7 +2,8 @@
 
 Code for `ps2_netemu`, build 17495 with Cobra's patch. The game's disc image stays as it is. `disc.map` says which sectors of the disc come
 from another file, and our code reads those from the mods folder on the PS3's hard drive. For the game it is the same disc that
-`irxme disc build` makes. It hasn't run on a PS3 yet. Sony's emulator is not part of this project: you need your
+`irxme disc build` makes. It runs on a real PS3, mods save there
+on the hard drive and on USB. Sony's emulator is not part of this project: you need your
 own, decrypted, and have to encrypt the result again. [`ps3/README.md`](../README.md) has all steps in order.
 
 The launcher makes `disc.map` by itself. For tests, the tool makes the same one:
@@ -30,13 +31,18 @@ Another game, or a list that doesn't fit, changes nothing: the first sector of t
 ### Saving
 
 The game can only read its disc. So there are 24,576 more sectors behind the real ones, and reading one of them by itself is a command:
-`discfs.irx` puts 512 bytes together that way, two at a time, the patch writes them into `overlay.vfs`, and `discfs.irx` reads them again. The
-sectors take no space on the hard drive. An answer shows the bytes as they are, so a lost or repeated command is noticed before anything is
-written. A small settings file takes about 70 reads, 3000 random bytes 2300. How long one takes on a PS3 isn't known yet.
+`discfs.irx` collects up to 2 KB in the game's memory and one command says where, the patch takes them from there, writes what has changed
+into `overlay.vfs` and compares it. The sectors take no space on the hard drive. A small settings file takes 6 commands, 20,000 bytes 16.
+
+The PS3 runs the PS2's driver processor (IOP) on an SPU, which writes its memory back late: a cache of 64 KB, 4 lines of 128 bytes in each of
+128 sets, the oldest goes first. So `discfs.irx` reads eight other lines of each set first. The emulator's own code finds that memory at
+0x400000000, its own way to write everything back is at 0x11E898. There is a sum over each block. If the patch never sees the right bytes, the
+first way is used: two bytes with each command, 74 for the small file and 16,844 for the large one. That was all there was in the first
+version, it worked on a real PS3 and was very slow. The new way hasn't run on a PS3 yet.
 
 This works because the emulator hands each read of the game on as it is, one at a time, without reading ahead (0x133D64). Its function for
 writing is at 0x1ED458, with the same four parameters as the one for reading at 0x1ED5CC (file, position, memory, size). It can't make a file
-longer or fill holes in one. Both were found by reading the code and haven't been tried on a PS3.
+longer or fill holes in one. Both were found by reading the code.
 
 ### Saving on a USB drive
 

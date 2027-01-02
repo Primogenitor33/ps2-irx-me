@@ -1,7 +1,7 @@
 # Persona 3 FES with mods on a PS3, built by yourself (prototype)
 
 The disc image stays as it is, the mods are in a folder on the PS3's hard drive. Mods can save, on the PS3 or on a USB drive.
-**All of that is only tested on a PC so far: neither the patched emulator nor saving, on the PS3 or on USB, has run on a PS3.** The same mods did run on a real PS3
+The patched emulator and saving, on the PS3 and on USB, work on a real PS3. Saving was very slow there, the faster way is only tested on a PC so far. The same mods did run on a real PS3
 from a disc image that had them in it.
 
 You need:

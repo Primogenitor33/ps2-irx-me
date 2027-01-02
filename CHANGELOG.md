@@ -30,7 +30,8 @@
 - A first launcher for the PS3, in `ps3/launcher`. It shows what is ready and starts the disc image through webMAN. An earlier
   version ran on a real PS3, mounting the disc image from there still has to be tried again.
 - A patch for the PS3's PS2 emulator, which reads mods from the PS3's hard drive. The launcher installs it and prepares the mods by itself. How to build it yourself is in
-  `ps3/README.md`. Mods can save there: on the PS3, or directly on a USB drive. It hasn't run on a PS3 yet.
+  `ps3/README.md`. Mods can save there: on the PS3, or directly on a USB drive. Both work on a real PS3.
+  Saving was very slow there. It now takes a tenth of the commands or less, which still has to be tried on a PS3.
 
 ## 1.1.0
 
