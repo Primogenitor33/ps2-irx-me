@@ -1,5 +1,7 @@
 # The PS3 launcher (prototype)
 
+For all steps in order see [`ps3/README.md`](../README.md).
+
 For PS3s with custom firmware and Cobra. The goal: the original disc image, mods in a folder on the PS3's hard drive as on a USB drive for a
 PS2, and mods that can save. What is missing for that is a patch for the PS3's PS2 emulator, `ps2_netemu`. Until there is one, the launcher
 only shows what is ready and mounts the disc image through webMAN. The first version ran on a real PS3 (firmware 4.91, Cobra 8.5, webMAN MOD

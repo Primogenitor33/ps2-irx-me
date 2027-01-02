@@ -3,7 +3,7 @@
 Code for `ps2_netemu`, build 17495 with Cobra's patch. The game's disc image stays as it is. `disc.map` says which sectors of the disc come
 from another file, and our code reads those from the mods folder on the PS3's hard drive. For the game it is the same disc that
 `irxme disc build` makes. It hasn't run on a PS3 yet, and mods can't save with it. Sony's emulator is not part of this project: you need your
-own, decrypted, and have to sign the result again.
+own, decrypted, and have to encrypt the result again. [`ps3/README.md`](../README.md) has all steps in order.
 
     irxme disc map p3fes game.iso MODS disc.map
 
@@ -21,6 +21,8 @@ Another game, or a list that doesn't fit, changes nothing: the first sector of t
 | `payload.cpp` | The way from the emulator to `disc.hpp` and back |
 | `patch.hpp`, `patch.cpp` | Puts the code into the emulator, after checking every place |
 | `test.cpp` | Tests `disc.hpp` on a PC |
+
+## Building
 
 From the repository's folder, with the toolkit as for the [launcher](../launcher/README.md):
 
